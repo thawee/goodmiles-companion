@@ -9,6 +9,11 @@ class CompanionStore(context: Context) {
     private val campBackupFile = File(context.filesDir, "last-camp-backup.json")
     private val goodmilesBackupFile = File(context.filesDir, "last-goodmiles-backup.json")
     private val lastStatusFile = File(context.filesDir, "last-cabin-status.json")
+    private val tripPlanFile = File(context.filesDir, "trip-plan.json")
+
+    var tripPlanDirty: Boolean
+        get() = prefs.getBoolean("trip_plan_dirty", false)
+        set(value) = prefs.edit().putBoolean("trip_plan_dirty", value).apply()
 
     var cabinUrl: String
         get() = prefs.getString("cabin_url", "").orEmpty()
@@ -96,4 +101,13 @@ class CompanionStore(context: Context) {
             ParkedRemote(lat, lon, o.longVal("savedAtMs") ?: 0L, o.str("label"))
         }.getOrNull()
     }
+
+    fun saveTripPlan(plan: TripPlanModel) {
+        runCatching { tripPlanFile.writeText(TripPlanCodec.encode(plan)) }
+    }
+
+    fun loadTripPlan(): TripPlanModel =
+        tripPlanFile.takeIf { it.exists() }?.let { file ->
+            runCatching { TripPlanCodec.decode(file.readText()) }.getOrNull()
+        } ?: TripPlanModel()
 }

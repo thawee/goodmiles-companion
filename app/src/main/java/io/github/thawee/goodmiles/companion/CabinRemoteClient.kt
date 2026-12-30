@@ -15,6 +15,7 @@ data class CabinStatus(
     val checklist: List<ChecklistRemote> = emptyList(),
     val spotsCount: Int = 0,
     val parked: ParkedRemote? = null,
+    val trip: TripPlanModel? = null,
 )
 
 data class GoodmilesRemote(
@@ -113,6 +114,32 @@ object CabinRemoteClient {
         return getText("${base}api/goodmiles-backup")
     }
 
+    fun fetchTripPlan(baseUrl: String): TripPlanModel {
+        val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
+        return TripPlanCodec.decode(getText("${base}api/trip"))
+    }
+
+    fun pushTripPlan(baseUrl: String, plan: TripPlanModel): RemoteResult {
+        val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
+        return postAction("${base}api/trip", TripPlanCodec.encode(plan).toByteArray())
+    }
+
+    fun updateTripStop(
+        baseUrl: String,
+        stopId: Long,
+        visited: Boolean? = null,
+        skipped: Boolean? = null,
+    ): RemoteResult {
+        val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
+        val payload =
+            buildMap<String, Any?> {
+                put("id", stopId)
+                visited?.let { put("visited", it) }
+                skipped?.let { put("skipped", it) }
+            }
+        return postAction("${base}api/trip/stop", SimpleJson.encode(payload).toByteArray())
+    }
+
     fun toggleChecklist(baseUrl: String, item: String): RemoteResult {
         val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
         val payload = SimpleJson.encode(mapOf("item" to item))
@@ -208,6 +235,7 @@ object CabinRemoteClient {
         val checklist = obj.arr("checklist").mapNotNull { it as? Map<String, Any?> }.map { c ->
             ChecklistRemote(item = c.str("item") ?: "", ticked = c.boolVal("ticked"))
         }
+        val trip = obj.obj("trip")?.let(TripPlanCodec::fromMap)?.takeIf { it.stops.isNotEmpty() }
         return CabinStatus(
             app = obj.str("app") ?: "Goodmiles Cabin",
             version = obj.str("version") ?: "",
@@ -219,6 +247,7 @@ object CabinRemoteClient {
             checklist = checklist,
             spotsCount = obj.intVal("spotsCount") ?: 0,
             parked = parked,
+            trip = trip,
         )
     }
 

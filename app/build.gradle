@@ -11,8 +11,8 @@ android {
         applicationId "io.github.thawee.goodmiles.companion"
         minSdk 29
         targetSdk 37
-        versionCode((System.getenv("VERSION_CODE") ?: "10400").toInteger())
-        versionName(System.getenv("VERSION_NAME") ?: "1.4.0")
+        versionCode((System.getenv("VERSION_CODE") ?: "10500").toInteger())
+        versionName(System.getenv("VERSION_NAME") ?: "1.5.0")
     }
 
     compileOptions {

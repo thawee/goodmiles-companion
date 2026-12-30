@@ -149,11 +149,19 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 val url = Regex("https://\\S+").find(text)?.value
+                val coords = TripPlanCodec.extractCoordinates(text)
                 val label =
                     intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.ifBlank { null }
-                        ?: text.replace(url.orEmpty(), "").trim().ifBlank { "Shared camp link" }
-                if (url != null) {
-                    incomingShare.value = QueuedTripItem(System.currentTimeMillis(), label, url = url)
+                        ?: text.replace(url.orEmpty(), "").trim().ifBlank { "Shared trip stop" }
+                if (url != null || coords != null) {
+                    incomingShare.value =
+                        QueuedTripItem(
+                            id = System.currentTimeMillis(),
+                            name = label,
+                            url = url,
+                            latitude = coords?.first,
+                            longitude = coords?.second,
+                        )
                 }
             }
             Intent.ACTION_VIEW -> {
@@ -204,6 +212,8 @@ private fun CompanionApp(
     var status by remember { mutableStateOf(store.loadLastStatus()) }
     var connected by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(store.loadQueue()) }
+    var tripPlan by remember { mutableStateOf(store.loadTripPlan()) }
+    var tripDirty by remember { mutableStateOf(store.tripPlanDirty) }
     var goodmilesSummary by remember {
         mutableStateOf(store.loadGoodmilesBackup()?.let { runCatching { GoodmilesBackupParser.parse(it) }.getOrNull() })
     }
@@ -340,11 +350,40 @@ private fun CompanionApp(
         }
     }
 
+    fun updateTripPlan(
+        next: TripPlanModel,
+        pushIfConnected: Boolean = true,
+        feedback: String? = null,
+    ) {
+        tripPlan = next
+        store.saveTripPlan(next)
+        if (pushIfConnected && connected && urlInput.isNotBlank()) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.pushTripPlan(urlInput, next) }.getOrNull() }
+                val dirty = res?.ok != true
+                tripDirty = dirty
+                store.tripPlanDirty = dirty
+                if (feedback != null) {
+                    toast(if (!dirty) "$feedback · Synced to Cabin" else "$feedback · Saved on phone")
+                }
+            }
+        } else {
+            tripDirty = true
+            store.tripPlanDirty = true
+            if (feedback != null) toast(feedback)
+        }
+    }
+
     LaunchedEffect(sharedItem) {
         if (sharedItem != null) {
-            queue = queue + sharedItem
-            store.saveQueue(queue)
-            toast("Queued \"${sharedItem.name}\" for van sync")
+            val updated =
+                tripPlan.addStop(
+                    name = sharedItem.name,
+                    coordsOrUrl = sharedItem.url,
+                    explicitLat = sharedItem.latitude,
+                    explicitLon = sharedItem.longitude,
+                )
+            updateTripPlan(updated, pushIfConnected = true, feedback = "Added \"${sharedItem.name}\" to Trip Plan")
             tab = Tab.TRIP
             onConsumeShare()
         }
@@ -381,6 +420,13 @@ private fun CompanionApp(
                         store.saveParked(p)
                     }
                 }
+                parsed.trip?.let { remoteTrip ->
+                    val merged = TripPlanCodec.mergeLiveCabinPlan(tripPlan, remoteTrip, tripDirty)
+                    if (merged != tripPlan) {
+                        tripPlan = merged
+                        store.saveTripPlan(merged)
+                    }
+                }
             } else {
                 connected = false
             }
@@ -405,7 +451,7 @@ private fun CompanionApp(
                             val badgeCount =
                                 when (t) {
                                     Tab.CABIN -> activeWarningsCount
-                                    Tab.TRIP -> queue.size
+                                    Tab.TRIP -> queue.size + (if (tripDirty) 1 else 0)
                                     else -> 0
                                 }
                             BadgedBox(
@@ -540,6 +586,8 @@ private fun CompanionApp(
                             toast("Retrying head-unit connection…")
                         },
                         status = status,
+                        tripPlan = tripPlan,
+                        onOpenTripTab = { tab = Tab.TRIP },
                         parked = status?.parked ?: lastParked,
                         hasNotificationPermission = hasNotificationPermission,
                         onRequestNotifications = {
@@ -571,6 +619,35 @@ private fun CompanionApp(
                     TripSyncTab(
                         connected = connected,
                         urlInput = urlInput,
+                        tripPlan = tripPlan,
+                        tripDirty = tripDirty,
+                        onUpdateTripPlan = { next, msg -> updateTripPlan(next, pushIfConnected = true, feedback = msg) },
+                        onPushTripPlan = {
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.pushTripPlan(urlInput, tripPlan) }.getOrNull() }
+                                if (res?.ok == true) {
+                                    tripDirty = false
+                                    store.tripPlanDirty = false
+                                    toast(res.message)
+                                } else {
+                                    toast("Could not sync Trip Plan — check Cabin Wi-Fi connection")
+                                }
+                            }
+                        },
+                        onPullTripPlan = {
+                            scope.launch {
+                                val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchTripPlan(urlInput) }.getOrNull() }
+                                if (fetched != null && fetched.stops.isNotEmpty()) {
+                                    tripPlan = fetched
+                                    tripDirty = false
+                                    store.saveTripPlan(fetched)
+                                    store.tripPlanDirty = false
+                                    toast("Pulled \"${fetched.title}\" (${fetched.visitedStops.size}/${fetched.stops.size} visited)")
+                                } else {
+                                    toast("No active Trip Plan on Cabin yet")
+                                }
+                            }
+                        },
                         queue = queue,
                         hasCampBackup = hasCampBackup,
                         onAddQueue = { item ->
@@ -719,6 +796,8 @@ private fun CabinTab(
     onToggleEditor: () -> Unit,
     onRetryNow: () -> Unit,
     status: CabinStatus?,
+    tripPlan: TripPlanModel,
+    onOpenTripTab: () -> Unit,
     parked: ParkedRemote?,
     hasNotificationPermission: Boolean,
     onRequestNotifications: () -> Unit,
@@ -943,6 +1022,36 @@ private fun CabinTab(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (tripPlan.stops.isNotEmpty()) {
+        val visitedCount = tripPlan.visitedStops.size
+        val totalCount = tripPlan.stops.size
+        val next = tripPlan.nextStop
+        SectionCard(
+            title = "Trip Progress · ${tripPlan.title}",
+            badge = "$visitedCount / $totalCount VISITED",
+        ) {
+            LinearProgressIndicator(
+                progress = { visitedCount.toFloat() / totalCount.toFloat() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            if (next != null) {
+                val idx = tripPlan.stops.indexOfFirst { it.id == next.id } + 1
+                Text("Next (#$idx): ${next.name}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                val meta = listOfNotNull(next.dayLabel, next.note).joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(meta, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Text("All planned stops visited!", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = OkGreen)
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onOpenTripTab, modifier = Modifier.fillMaxWidth()) {
+                Text("View Visited & Upcoming Stops")
             }
         }
     }
@@ -1192,6 +1301,11 @@ private fun LevelerTab(
 private fun TripSyncTab(
     connected: Boolean,
     urlInput: String,
+    tripPlan: TripPlanModel,
+    tripDirty: Boolean,
+    onUpdateTripPlan: (TripPlanModel, String?) -> Unit,
+    onPushTripPlan: () -> Unit,
+    onPullTripPlan: () -> Unit,
     queue: List<QueuedTripItem>,
     hasCampBackup: Boolean,
     onAddQueue: (QueuedTripItem) -> Unit,
@@ -1202,9 +1316,48 @@ private fun TripSyncTab(
     onUploadPlaces: (ByteArray) -> Unit,
 ) {
     val context = LocalContext.current
+    var draftTitle by remember(tripPlan.title) { mutableStateOf(tripPlan.title) }
+    var stopName by remember { mutableStateOf("") }
+    var stopDay by remember { mutableStateOf("") }
+    var stopNote by remember { mutableStateOf("") }
+    var stopLocation by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var confirmRestore by remember { mutableStateOf(false) }
+
+    val detectedCoords = remember(stopLocation) { TripPlanCodec.extractCoordinates(stopLocation) }
+    val indexById = remember(tripPlan.stops) { tripPlan.stops.mapIndexed { i, s -> s.id to (i + 1) }.toMap() }
+
+    fun openStopInMaps(stop: TripStopModel) {
+        val uri =
+            when {
+                stop.hasCoordinates ->
+                    Uri.parse("geo:${stop.latitude},${stop.longitude}?q=${stop.latitude},${stop.longitude}(${Uri.encode(stop.name)})")
+                !stop.url.isNullOrBlank() -> Uri.parse(stop.url)
+                else -> Uri.parse("geo:0,0?q=${Uri.encode(stop.name)}")
+            }
+        val opened = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }.isSuccess
+        if (!opened && stop.hasCoordinates) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${stop.latitude},${stop.longitude}")))
+            }
+        }
+    }
+
+    val pickTripGpx =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            val xml = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            val imported = xml?.let { TripPlanCodec.parseWaypointsFromGpxOrKml(it) }.orEmpty()
+            if (imported.isNotEmpty()) {
+                val next =
+                    tripPlan.copy(
+                        updatedAtMs = System.currentTimeMillis(),
+                        stops = tripPlan.stops + imported,
+                    )
+                onUpdateTripPlan(next, "Imported ${imported.size} stop(s) into Trip Plan")
+            }
+        }
 
     val pickGpx =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1213,7 +1366,270 @@ private fun TripSyncTab(
             if (bytes != null) onUploadPlaces(bytes)
         }
 
-    SectionCard("Plan Camp Spots & Links (Couch Queue)") {
+    val totalStops = tripPlan.stops.size
+    val visitedCount = tripPlan.visitedStops.size
+    val progressPct = if (totalStops > 0) ((visitedCount * 100f) / totalStops).roundToInt() else 0
+
+    SectionCard(
+        title = "Road-Trip Plan & Live GPS Progress",
+        badge = if (connected && !tripDirty) "LIVE" else if (tripDirty) "NEEDS SYNC" else "OFFLINE",
+    ) {
+        Text(
+            "Plan ordered stops here or share pins from Google Maps. Goodmiles Cabin auto-marks GPS stops as Visited when your van arrives.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = draftTitle,
+                onValueChange = { draftTitle = it },
+                label = { Text("Trip name") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            if (draftTitle.trim() != tripPlan.title && draftTitle.isNotBlank()) {
+                Button(onClick = { onUpdateTripPlan(tripPlan.withTitle(draftTitle.trim()), "Renamed trip") }) {
+                    Text("Save")
+                }
+            }
+        }
+
+        if (totalStops > 0) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("$visitedCount of $totalStops visited ($progressPct%)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                if (tripPlan.skippedStops.isNotEmpty()) {
+                    Text("${tripPlan.skippedStops.size} skipped", fontSize = 12.sp, color = WarnAmber)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { visitedCount.toFloat() / totalStops.toFloat() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onPushTripPlan,
+                enabled = connected && totalStops > 0,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(if (tripDirty) "Sync Plan to Cabin *" else "Sync to Cabin")
+            }
+            OutlinedButton(
+                onClick = onPullTripPlan,
+                enabled = connected,
+            ) {
+                Text("Pull Cabin")
+            }
+        }
+
+        val nextStop = tripPlan.nextStop
+        if (nextStop != null) {
+            val stopNum = indexById[nextStop.id] ?: 1
+            Spacer(Modifier.height(12.dp))
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                        .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("NEXT STOP · #$stopNum", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        if (nextStop.hasCoordinates) "GPS Auto-Arrive" else "Manual check",
+                        fontSize = 11.sp,
+                        color = if (nextStop.hasCoordinates) OkGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(nextStop.name, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                val meta = listOfNotNull(nextStop.dayLabel, nextStop.note).joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(meta, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { openStopInMaps(nextStop) }, modifier = Modifier.weight(1f)) {
+                        Text("Maps")
+                    }
+                    OutlinedButton(
+                        onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(nextStop.id, visited = true), "Marked ${nextStop.name} visited") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Visited")
+                    }
+                    if (tripPlan.upcomingAfterNext.isNotEmpty()) {
+                        TextButton(onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(nextStop.id, skipped = true), "Skipped ${nextStop.name}") }) {
+                            Text("Skip")
+                        }
+                    }
+                }
+            }
+        } else if (totalStops > 0) {
+            Spacer(Modifier.height(10.dp))
+            Text("All planned stops visited!", color = OkGreen, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+
+        if (tripPlan.upcomingAfterNext.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("UPCOMING STOPS (${tripPlan.upcomingAfterNext.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            tripPlan.upcomingAfterNext.forEach { stop ->
+                val stopNum = indexById[stop.id] ?: 1
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(10.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("#$stopNum ${stop.name}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            val meta =
+                                listOfNotNull(
+                                    stop.dayLabel,
+                                    stop.note,
+                                    if (stop.hasCoordinates) "GPS" else null,
+                                ).joinToString(" · ")
+                            if (meta.isNotEmpty()) {
+                                Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(onClick = { onUpdateTripPlan(tripPlan.moveStop(stop.id, -1), null) }) { Text("↑") }
+                            TextButton(onClick = { onUpdateTripPlan(tripPlan.moveStop(stop.id, +1), null) }) { Text("↓") }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { openStopInMaps(stop) }) { Text("Maps") }
+                        TextButton(onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(stop.id, visited = true), "Marked ${stop.name} visited") }) {
+                            Text("Mark visited")
+                        }
+                        TextButton(onClick = { onUpdateTripPlan(tripPlan.removeStop(stop.id), "Removed ${stop.name}") }) {
+                            Text("Remove", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (tripPlan.visitedStops.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("ALREADY VISITED (${tripPlan.visitedStops.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OkGreen)
+            Spacer(Modifier.height(4.dp))
+            tripPlan.visitedStops.forEach { stop ->
+                val stopNum = indexById[stop.id] ?: 1
+                val whenVisited = stop.visitedAtMs?.let(TripPlanCodec::formatVisitedTimestamp) ?: "Visited"
+                val source = if (stop.visitedByGps) "Auto GPS" else "Checked"
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("✓ #$stopNum ${stop.name}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OkGreen)
+                        val meta = listOfNotNull(stop.dayLabel, whenVisited, source).joinToString(" · ")
+                        Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(stop.id, visited = false), null) }) {
+                        Text("Undo", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        if (visitedCount > 0 || tripPlan.skippedStops.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = { onUpdateTripPlan(tripPlan.resetProgress(), "Reset trip progress") },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Reset Visited Progress")
+            }
+        }
+    }
+
+    SectionCard("Add Stop to Trip Plan") {
+        OutlinedTextField(
+            value = stopName,
+            onValueChange = { stopName = it },
+            label = { Text("Place / campsite name (e.g. Doi Inthanon)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = stopDay,
+                onValueChange = { stopDay = it },
+                label = { Text("Day (e.g. Day 2)") },
+                singleLine = true,
+                modifier = Modifier.weight(0.45f),
+            )
+            OutlinedTextField(
+                value = stopNote,
+                onValueChange = { stopNote = it },
+                label = { Text("Note (camp, fuel…)") },
+                singleLine = true,
+                modifier = Modifier.weight(0.55f),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = stopLocation,
+            onValueChange = { stopLocation = it },
+            label = { Text("lat, lon or Google Maps link (optional)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (detectedCoords != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "✓ GPS coordinates (${"%.4f".format(detectedCoords.first)}, ${"%.4f".format(detectedCoords.second)}) — Cabin will auto-mark visited on arrival",
+                fontSize = 12.sp,
+                color = OkGreen,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                val updated =
+                    tripPlan.addStop(
+                        name = stopName,
+                        dayLabel = stopDay,
+                        note = stopNote,
+                        coordsOrUrl = stopLocation,
+                    )
+                onUpdateTripPlan(updated, "Added stop to Trip Plan")
+                stopName = ""
+                stopDay = ""
+                stopNote = ""
+                stopLocation = ""
+            },
+            enabled = stopName.isNotBlank() || detectedCoords != null,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Add Stop (#${totalStops + 1})")
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = { pickTripGpx.launch(arrayOf("*/*")) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Import GPX / KML Waypoints as Trip Stops")
+        }
+    }
+
+    SectionCard("Camp Map Links (Couch Queue)") {
         Text("Share any Google Maps pin to Goodmiles Companion or add a link below, then push to your van in one tap.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Spot or map name") }, singleLine = true, modifier = Modifier.fillMaxWidth())

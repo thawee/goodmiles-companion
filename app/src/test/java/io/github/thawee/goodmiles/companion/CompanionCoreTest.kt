@@ -174,4 +174,63 @@ class CompanionCoreTest {
                 .contains("unreachable"),
         )
     }
+
+    @Test
+    fun managesOrderedTripPlanExtractsCoordsImportsGpxAndMergesLiveGpsProgress() {
+        // Coordinate extraction from Google Maps URLs, geo URIs, and bare lat,lon
+        val atCoords = TripPlanCodec.extractCoordinates("https://www.google.com/maps/place/Doi+Inthanon/@18.5880,98.4871,15z")
+        assertEquals(18.5880, atCoords?.first ?: 0.0, 0.0001)
+        assertEquals(98.4871, atCoords?.second ?: 0.0, 0.0001)
+
+        val bangCoords = TripPlanCodec.extractCoordinates("https://www.google.com/maps/place/Camp/data=!3d19.3082!4d98.4485")
+        assertEquals(19.3082, bangCoords?.first ?: 0.0, 0.0001)
+
+        val bareCoords = TripPlanCodec.extractCoordinates(" 18.7883, 98.9853 ")
+        assertEquals(18.7883, bareCoords?.first ?: 0.0, 0.0001)
+
+        // GPX waypoint import into ordered Trip Stops
+        val gpx =
+            """
+            <gpx>
+              <wpt lat="18.8048" lon="98.9216"><name>Doi Suthep</name><desc>Viewpoint</desc></wpt>
+              <wpt lat="18.5880" lon="98.4871"><name>Doi Inthanon</name></wpt>
+            </gpx>
+            """.trimIndent()
+        val imported = TripPlanCodec.parseWaypointsFromGpxOrKml(gpx, baseId = 100L)
+        assertEquals(2, imported.size)
+        assertEquals("Doi Suthep", imported[0].name)
+        assertEquals("Viewpoint", imported[0].note)
+        assertTrue(imported[0].hasCoordinates)
+
+        // Reordering, nextStop, and JSON round-trip
+        var plan = TripPlanModel(title = "North Loop", updatedAtMs = 1_000L, stops = imported)
+        plan = plan.addStop(name = "Pai Canyon", dayLabel = "Day 2", coordsOrUrl = "19.3082, 98.4485", nowMs = 2_000L)
+        assertEquals("Doi Suthep", plan.nextStop?.name)
+        assertEquals(2, plan.upcomingAfterNext.size)
+
+        val moved = plan.moveStop(imported[1].id, -1, nowMs = 2_500L)
+        assertEquals("Doi Inthanon", moved.nextStop?.name)
+
+        val encoded = TripPlanCodec.encode(plan)
+        val decoded = TripPlanCodec.decode(encoded)
+        assertEquals("North Loop", decoded.title)
+        assertEquals(3, decoded.stops.size)
+
+        // Merging live GPS arrival from Cabin while phone has unpushed stop additions
+        val cabinStatusWithGpsVisit =
+            TripPlanModel(
+                title = "North Loop",
+                updatedAtMs = 1_500L,
+                stops =
+                    listOf(
+                        imported[0].copy(visitedAtMs = 1_500L, visitedByGps = true),
+                        imported[1],
+                    ),
+            )
+        val merged = TripPlanCodec.mergeLiveCabinPlan(local = plan, remote = cabinStatusWithGpsVisit, localDirty = true)
+        assertEquals(3, merged.stops.size)
+        assertTrue(merged.stops[0].isVisited)
+        assertTrue(merged.stops[0].visitedByGps)
+        assertEquals("Doi Inthanon", merged.nextStop?.name)
+    }
 }
