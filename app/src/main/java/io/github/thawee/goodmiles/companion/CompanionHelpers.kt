@@ -1,5 +1,7 @@
 package io.github.thawee.goodmiles.companion
 
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.URI
 import kotlin.math.abs
 
@@ -102,4 +104,49 @@ object CompanionHelpers {
             else -> "${diffSec / 86_400L} d ago"
         }
     }
+
+    /** Formats a clickable Google Maps pin message for sharing a parked campervan location to chat apps. */
+    fun parkedShareText(pin: ParkedRemote): String {
+        val title = pin.label?.trim()?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+        return "Parked campervan$title: https://maps.google.com/?q=${pin.latitude},${pin.longitude}"
+    }
+
+    /**
+     * True when the phone has a non-cellular site-local IPv4 interface up — covers both home/camp Wi-Fi
+     * AND when the phone itself is hosting the mobile Wi-Fi hotspot for the head unit off-grid.
+     */
+    fun hasSiteLocalWifiOrHotspotIp(): Boolean =
+        runCatching {
+            val cellularPrefixes = listOf("rmnet", "r_rmnet", "ccmni", "radio", "pdp", "ppp", "wwan", "v4-", "tun", "dummy")
+            NetworkInterface
+                .getNetworkInterfaces()
+                ?.asSequence()
+                ?.filter { iface ->
+                    iface.isUp &&
+                        !iface.isLoopback &&
+                        !iface.isPointToPoint &&
+                        cellularPrefixes.none { iface.name.startsWith(it) }
+                }?.flatMap { it.inetAddresses.asSequence() }
+                ?.any { it is Inet4Address && it.isSiteLocalAddress } == true
+        }.getOrDefault(true)
+
+    /** Human-friendly diagnosis for the Cabin pairing card when not yet connected. */
+    fun connectionDiagnostic(
+        hasLocalNetwork: Boolean,
+        hasUrl: Boolean,
+        discoveredCount: Int,
+        hasCachedStatus: Boolean,
+    ): String =
+        when {
+            !hasLocalNetwork ->
+                "Phone Wi-Fi / hotspot is off — connect to the same Wi-Fi or turn on your phone hotspot for the head unit."
+            discoveredCount > 0 ->
+                "Found $discoveredCount Goodmiles Cabin head unit(s) on Wi-Fi — tap below to connect."
+            hasUrl && hasCachedStatus ->
+                "Head unit unreachable on Wi-Fi — open Camp → Phone Remote on Goodmiles Cabin, or tap Retry Now."
+            hasUrl ->
+                "Waiting for head unit at saved address — open Camp → Phone Remote on the same Wi-Fi or hotspot."
+            else ->
+                "Open Goodmiles Cabin → Camp → Phone Remote on the same Wi-Fi/hotspot, then scan the QR once."
+        }
 }

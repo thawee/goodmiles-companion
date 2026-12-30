@@ -108,6 +108,11 @@ object CabinRemoteClient {
         return getText("${base}api/backup")
     }
 
+    fun fetchGoodmilesBackup(baseUrl: String): String {
+        val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
+        return getText("${base}api/goodmiles-backup")
+    }
+
     fun toggleChecklist(baseUrl: String, item: String): RemoteResult {
         val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
         val payload = SimpleJson.encode(mapOf("item" to item))

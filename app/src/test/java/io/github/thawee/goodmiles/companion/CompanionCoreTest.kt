@@ -149,4 +149,29 @@ class CompanionCoreTest {
         val badSha = validJson.replace(sha, "not-a-sha")
         assertNull(AppUpdater.parseUpdateManifest(badSha))
     }
+
+    @Test
+    fun formatsParkedPinShareTextAndConnectionDiagnostics() {
+        val pin = ParkedRemote(latitude = 18.7883, longitude = 98.9853, savedAtMs = 1_700_000_000_000L, label = "Doi Suthep")
+        assertEquals(
+            "Parked campervan (Doi Suthep): https://maps.google.com/?q=18.7883,98.9853",
+            CompanionHelpers.parkedShareText(pin),
+        )
+
+        assertTrue(
+            CompanionHelpers
+                .connectionDiagnostic(hasLocalNetwork = false, hasUrl = true, discoveredCount = 0, hasCachedStatus = true)
+                .contains("Wi-Fi / hotspot is off"),
+        )
+        assertTrue(
+            CompanionHelpers
+                .connectionDiagnostic(hasLocalNetwork = true, hasUrl = false, discoveredCount = 1, hasCachedStatus = false)
+                .contains("Found 1"),
+        )
+        assertTrue(
+            CompanionHelpers
+                .connectionDiagnostic(hasLocalNetwork = true, hasUrl = true, discoveredCount = 0, hasCachedStatus = true)
+                .contains("unreachable"),
+        )
+    }
 }

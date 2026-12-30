@@ -212,6 +212,8 @@ private fun CompanionApp(
     var dtcQuery by remember { mutableStateOf("") }
     var showQrScanner by remember { mutableStateOf(false) }
     var showConnectionEditor by remember { mutableStateOf(false) }
+    var pollTrigger by remember { mutableIntStateOf(0) }
+    var syncingGoodmiles by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<CompanionUpdateManifest?>(null) }
     var updateStatus by remember { mutableStateOf("v${BuildConfig.VERSION_NAME} (installed)") }
     var updateChecking by remember { mutableStateOf(false) }
@@ -355,7 +357,7 @@ private fun CompanionApp(
         }
     }
 
-    LaunchedEffect(urlInput) {
+    LaunchedEffect(urlInput, pollTrigger) {
         val base = CabinRemoteClient.normalizeBaseUrl(urlInput)
         if (base == null) {
             connected = false
@@ -533,6 +535,10 @@ private fun CompanionApp(
                         connected = connected,
                         showEditor = !connected || showConnectionEditor,
                         onToggleEditor = { showConnectionEditor = !showConnectionEditor },
+                        onRetryNow = {
+                            pollTrigger++
+                            toast("Retrying head-unit connection…")
+                        },
                         status = status,
                         parked = status?.parked ?: lastParked,
                         hasNotificationPermission = hasNotificationPermission,
@@ -632,6 +638,31 @@ private fun CompanionApp(
                 Tab.VAN ->
                     VanDtcTab(
                         summary = goodmilesSummary,
+                        connected = connected,
+                        syncingFromCabin = syncingGoodmiles,
+                        onSyncFromCabin = {
+                            if (syncingGoodmiles) return@VanDtcTab
+                            syncingGoodmiles = true
+                            scope.launch {
+                                val raw =
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { CabinRemoteClient.fetchGoodmilesBackup(urlInput) }
+                                    }
+                                syncingGoodmiles = false
+                                raw.onSuccess { text ->
+                                    val parsed = runCatching { GoodmilesBackupParser.parse(text) }.getOrNull()
+                                    if (parsed != null) {
+                                        store.saveGoodmilesBackup(text)
+                                        goodmilesSummary = parsed
+                                        toast("Synced ${parsed.name} from Goodmiles Cabin")
+                                    } else {
+                                        toast("Received invalid Goodmiles backup data")
+                                    }
+                                }.onFailure {
+                                    toast("Open Goodmiles once on the head unit, then tap Sync again")
+                                }
+                            }
+                        },
                         query = dtcQuery,
                         onQueryChange = { dtcQuery = it },
                         updateStatus = updateStatus,
@@ -686,6 +717,7 @@ private fun CabinTab(
     connected: Boolean,
     showEditor: Boolean,
     onToggleEditor: () -> Unit,
+    onRetryNow: () -> Unit,
     status: CabinStatus?,
     parked: ParkedRemote?,
     hasNotificationPermission: Boolean,
@@ -706,19 +738,30 @@ private fun CabinTab(
 
     if (showEditor) {
         val clipboardUrl = remember(showEditor, connected) { readClipboardUrl() }
+        val hasLocalNetwork = remember(showEditor, connected, urlInput) { CompanionHelpers.hasSiteLocalWifiOrHotspotIp() }
         SectionCard(if (connected) "Cabin Connection" else "Pair with Goodmiles Cabin") {
             Text(
                 if (connected) {
-                    "Connected to ${status?.app} ${status?.version}"
+                    "Connected to ${status?.app} ${status?.version} · Auto-reconnects on future trips"
                 } else {
-                    "Open Goodmiles Cabin → Camp → Phone Remote on the same Wi-Fi/hotspot, then scan the QR or tap a discovered van."
+                    CompanionHelpers.connectionDiagnostic(
+                        hasLocalNetwork = hasLocalNetwork,
+                        hasUrl = urlInput.isNotBlank(),
+                        discoveredCount = discovered.size,
+                        hasCachedStatus = status != null,
+                    )
                 },
-                color = if (connected) OkGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                color =
+                    when {
+                        connected -> OkGreen
+                        !hasLocalNetwork -> WarnAmber
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 fontSize = 13.sp,
             )
             Spacer(Modifier.height(10.dp))
 
-            // Primary 1-tap pairing actions: Scan QR + Paste URL
+            // Primary 1-tap pairing actions: Scan QR + Paste URL (+ Retry Now when saved URL is offline)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onScanQr,
@@ -742,6 +785,11 @@ private fun CabinTab(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Paste URL")
+                }
+                if (!connected && urlInput.isNotBlank()) {
+                    OutlinedButton(onClick = onRetryNow) {
+                        Text("Retry")
+                    }
                 }
             }
 
@@ -912,14 +960,32 @@ private fun CabinTab(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    val uri = Uri.parse("geo:${pin.latitude},${pin.longitude}?q=${pin.latitude},${pin.longitude}(Parked+Van)")
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Walk Back to Van (Open in Maps)")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val uri = Uri.parse("geo:${pin.latitude},${pin.longitude}?q=${pin.latitude},${pin.longitude}(Parked+Van)")
+                        val opened = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }.isSuccess
+                        if (!opened) {
+                            val web = Uri.parse("https://maps.google.com/?q=${pin.latitude},${pin.longitude}")
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, web)) }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Walk Back to Van")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val send =
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, CompanionHelpers.parkedShareText(pin))
+                            }
+                        runCatching { context.startActivity(Intent.createChooser(send, "Share parked van pin")) }
+                    },
+                ) {
+                    Text("Share Pin")
+                }
             }
         }
     }
@@ -1249,6 +1315,9 @@ private fun TripSyncTab(
 @Composable
 private fun VanDtcTab(
     summary: GoodmilesVehicleSummary?,
+    connected: Boolean,
+    syncingFromCabin: Boolean,
+    onSyncFromCabin: () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
     updateStatus: String,
@@ -1323,8 +1392,22 @@ private fun VanDtcTab(
             }
         }
         Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = onSyncFromCabin,
+            enabled = connected && !syncingFromCabin,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                when {
+                    syncingFromCabin -> "Syncing from Goodmiles Cabin…"
+                    connected -> "Sync Van & Papers from Cabin (Wi-Fi)"
+                    else -> "Sync from Cabin (Connect on Wi-Fi first)"
+                },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = { pickGoodmiles.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (summary == null) "Import Goodmiles backup JSON" else "Refresh Goodmiles backup JSON")
+            Text(if (summary == null) "Or import Goodmiles backup JSON file" else "Import Goodmiles backup JSON file")
         }
     }
 
