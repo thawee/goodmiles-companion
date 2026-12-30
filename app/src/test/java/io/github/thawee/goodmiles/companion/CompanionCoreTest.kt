@@ -120,4 +120,33 @@ class CompanionCoreTest {
         assertEquals("12 min ago", CompanionHelpers.relativeTimeLabel(now - 12 * 60_000L, now))
         assertEquals("3 hr ago", CompanionHelpers.relativeTimeLabel(now - 3 * 3_600_000L, now))
     }
+
+    @Test
+    fun parsesAndValidatesUpdateManifest() {
+        val sha = "a".repeat(64)
+        val validJson =
+            """
+            {
+              "schemaVersion": 1,
+              "versionCode": 10400,
+              "versionName": "1.4.0",
+              "tag": "v1.4.0",
+              "size": 30000000,
+              "sha256": "$sha",
+              "url": "https://github.com/thawee/goodmiles-companion/releases/download/v1.4.0/goodmiles-companion.apk"
+            }
+            """.trimIndent()
+        val manifest = AppUpdater.parseUpdateManifest(validJson)
+        assertNotNull(manifest)
+        assertTrue(AppUpdater.isNewer(manifest!!, currentVersionCode = 10300))
+        assertFalse(AppUpdater.isNewer(manifest, currentVersionCode = 10400))
+
+        // Untrusted host must be rejected
+        val badHost = validJson.replace("https://github.com/thawee/goodmiles-companion/releases/download/", "https://evil.example.com/")
+        assertNull(AppUpdater.parseUpdateManifest(badHost))
+
+        // Invalid SHA-256 must be rejected
+        val badSha = validJson.replace(sha, "not-a-sha")
+        assertNull(AppUpdater.parseUpdateManifest(badSha))
+    }
 }

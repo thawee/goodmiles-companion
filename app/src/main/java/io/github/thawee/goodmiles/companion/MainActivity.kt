@@ -48,6 +48,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -211,6 +212,84 @@ private fun CompanionApp(
     var dtcQuery by remember { mutableStateOf("") }
     var showQrScanner by remember { mutableStateOf(false) }
     var showConnectionEditor by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<CompanionUpdateManifest?>(null) }
+    var updateStatus by remember { mutableStateOf("v${BuildConfig.VERSION_NAME} (installed)") }
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf(0f) }
+    var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
+
+    fun triggerUpdateCheck(manual: Boolean) {
+        if (updateChecking || updateDownloading) return
+        updateChecking = true
+        if (manual) updateStatus = "Checking GitHub Releases…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { AppUpdater.checkForUpdate() }
+            updateChecking = false
+            when (result) {
+                is UpdateCheckResult.Available -> {
+                    availableUpdate = result.manifest
+                    updateStatus = "Update ${result.manifest.tag} available (${result.manifest.size / (1024 * 1024)} MB)"
+                    if (manual) toast("Update ${result.manifest.tag} available")
+                }
+                UpdateCheckResult.UpToDate -> {
+                    availableUpdate = null
+                    updateStatus = "Up to date (v${BuildConfig.VERSION_NAME})"
+                    if (manual) toast("You are already on the latest version (v${BuildConfig.VERSION_NAME})")
+                }
+                is UpdateCheckResult.Failed -> {
+                    if (manual) {
+                        updateStatus = "Check failed: ${result.reason}"
+                        toast("Update check failed: ${result.reason}")
+                    }
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownloadAndInstall(manifest: CompanionUpdateManifest) {
+        val ready = downloadedApk
+        if (ready != null && ready.exists()) {
+            when (val res = AppUpdater.launchInstaller(context, ready)) {
+                InstallLaunchResult.Launched -> toast("Installer opened for ${manifest.tag}")
+                InstallLaunchResult.NeedsPermission -> toast("Allow 'Install unknown apps', then tap Install again")
+                is InstallLaunchResult.Failed -> toast(res.reason)
+            }
+            return
+        }
+        if (updateDownloading) return
+        updateDownloading = true
+        updateProgress = 0f
+        updateStatus = "Downloading ${manifest.tag}…"
+        scope.launch {
+            val file =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        AppUpdater.downloadAndVerify(context, manifest) { p ->
+                            updateProgress = p
+                        }
+                    }
+                }
+            updateDownloading = false
+            file.onSuccess { apk ->
+                downloadedApk = apk
+                updateStatus = "Verified SHA-256 · Ready to install ${manifest.tag}"
+                when (val res = AppUpdater.launchInstaller(context, apk)) {
+                    InstallLaunchResult.Launched -> toast("Installer opened for ${manifest.tag}")
+                    InstallLaunchResult.NeedsPermission -> toast("Allow 'Install unknown apps', then tap Install again")
+                    is InstallLaunchResult.Failed -> toast(res.reason)
+                }
+            }.onFailure { err ->
+                updateStatus = "Download failed: ${err.message}"
+                toast("Update failed: ${err.message}")
+            }
+        }
+    }
+
+    // Silent background check once on startup
+    LaunchedEffect(Unit) {
+        triggerUpdateCheck(manual = false)
+    }
 
     var hasNotificationPermission by remember {
         mutableStateOf(
@@ -403,6 +482,45 @@ private fun CompanionApp(
                 }
             }
 
+            availableUpdate?.let { upd ->
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Update available: ${upd.tag}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(updateStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Button(
+                            onClick = { startUpdateDownloadAndInstall(upd) },
+                            enabled = !updateDownloading,
+                        ) {
+                            Text(
+                                when {
+                                    updateDownloading -> "${(updateProgress * 100).roundToInt()}%"
+                                    downloadedApk != null -> "Install"
+                                    else -> "Update"
+                                },
+                            )
+                        }
+                    }
+                    if (updateDownloading) {
+                        LinearProgressIndicator(progress = { updateProgress }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
             when (tab) {
                 Tab.CABIN ->
                     CabinTab(
@@ -516,6 +634,14 @@ private fun CompanionApp(
                         summary = goodmilesSummary,
                         query = dtcQuery,
                         onQueryChange = { dtcQuery = it },
+                        updateStatus = updateStatus,
+                        updateChecking = updateChecking,
+                        updateDownloading = updateDownloading,
+                        updateProgress = updateProgress,
+                        availableUpdate = availableUpdate,
+                        hasDownloadedApk = downloadedApk != null,
+                        onCheckUpdate = { triggerUpdateCheck(manual = true) },
+                        onInstallUpdate = { availableUpdate?.let(::startUpdateDownloadAndInstall) },
                         onImportGoodmilesBackup = { text ->
                             val parsed = runCatching { GoodmilesBackupParser.parse(text) }.getOrNull()
                             if (parsed != null) {
@@ -1125,6 +1251,14 @@ private fun VanDtcTab(
     summary: GoodmilesVehicleSummary?,
     query: String,
     onQueryChange: (String) -> Unit,
+    updateStatus: String,
+    updateChecking: Boolean,
+    updateDownloading: Boolean,
+    updateProgress: Float,
+    availableUpdate: CompanionUpdateManifest?,
+    hasDownloadedApk: Boolean,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onImportGoodmilesBackup: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1234,6 +1368,42 @@ private fun VanDtcTab(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Show more (${results.size - shownCount} remaining)")
+            }
+        }
+    }
+
+    SectionCard("App Updates", badge = "v${BuildConfig.VERSION_NAME}") {
+        Text(updateStatus, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (updateDownloading) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(progress = { updateProgress }, modifier = Modifier.fillMaxWidth())
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (availableUpdate != null) {
+                Button(
+                    onClick = onInstallUpdate,
+                    enabled = !updateDownloading,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (hasDownloadedApk) "Install ${availableUpdate.tag}" else "Download ${availableUpdate.tag}")
+                }
+            } else {
+                Button(
+                    onClick = onCheckUpdate,
+                    enabled = !updateChecking && !updateDownloading,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (updateChecking) "Checking…" else "Check for updates")
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_PAGE_URL))
+                    runCatching { context.startActivity(intent) }
+                },
+            ) {
+                Text("Releases")
             }
         }
     }

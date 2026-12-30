@@ -84,6 +84,9 @@ jobs:
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           apk="$RUNNER_TEMP/goodmiles-companion.apk"
           build_tools="$ANDROID_HOME/build-tools/37.0.0"
@@ -113,6 +116,14 @@ jobs:
           (cd "$RUNNER_TEMP" && sha256sum "goodmiles-companion.apk" > "goodmiles-companion.apk.sha256")
           cat "$RUNNER_TEMP/goodmiles-companion.apk.sha256"
 
+          apk_size="$(stat -c %s "$apk")"
+          apk_sha="$(cut -d ' ' -f 1 "$RUNNER_TEMP/goodmiles-companion.apk.sha256")"
+          printf '{\n  "schemaVersion": 1,\n  "versionCode": %s,\n  "versionName": "%s",\n  "tag": "%s",\n  "apkName": "goodmiles-companion.apk",\n  "size": %s,\n  "sha256": "%s",\n  "url": "%s/%s/releases/download/%s/goodmiles-companion.apk"\n}\n' \
+            "$VERSION_CODE" "$VERSION_NAME" "$TAG" "$apk_size" "$apk_sha" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$TAG" \
+            > "$RUNNER_TEMP/goodmiles-companion-update.json"
+          cat "$RUNNER_TEMP/goodmiles-companion-update.json"
+
       - name: Publish GitHub Release
         if: steps.meta.outputs.release_tag != ''
         env:
@@ -120,7 +131,11 @@ jobs:
           TAG: ${{ steps.meta.outputs.release_tag }}
           SIGNING: ${{ steps.pkg.outputs.signing }}
         run: |
-          files=("$RUNNER_TEMP/goodmiles-companion.apk" "$RUNNER_TEMP/goodmiles-companion.apk.sha256")
+          files=(
+            "$RUNNER_TEMP/goodmiles-companion.apk"
+            "$RUNNER_TEMP/goodmiles-companion.apk.sha256"
+            "$RUNNER_TEMP/goodmiles-companion-update.json"
+          )
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
