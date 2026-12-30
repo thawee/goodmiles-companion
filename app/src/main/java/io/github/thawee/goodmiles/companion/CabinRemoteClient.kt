@@ -95,9 +95,12 @@ object CabinRemoteClient {
         return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
     }
 
-    fun fetchStatus(baseUrl: String): CabinStatus {
+    fun fetchStatus(baseUrl: String): CabinStatus = fetchStatusWithRaw(baseUrl).second
+
+    fun fetchStatusWithRaw(baseUrl: String): Pair<String, CabinStatus> {
         val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
-        return parseStatus(getText("${base}api/status"))
+        val raw = getText("${base}api/status")
+        return raw to parseStatus(raw)
     }
 
     fun fetchBackup(baseUrl: String): String {

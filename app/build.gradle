@@ -11,8 +11,8 @@ android {
         applicationId "io.github.thawee.goodmiles.companion"
         minSdk 29
         targetSdk 37
-        versionCode((System.getenv("VERSION_CODE") ?: "10100").toInteger())
-        versionName(System.getenv("VERSION_NAME") ?: "1.1.0")
+        versionCode((System.getenv("VERSION_CODE") ?: "10200").toInteger())
+        versionName(System.getenv("VERSION_NAME") ?: "1.2.0")
     }
 
     compileOptions {
@@ -39,6 +39,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.material3)
+    implementation(libs.zxing.core)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

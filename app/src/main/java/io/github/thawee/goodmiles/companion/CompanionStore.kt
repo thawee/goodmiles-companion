@@ -3,15 +3,29 @@ package io.github.thawee.goodmiles.companion
 import android.content.Context
 import java.io.File
 
-/** Lightweight local persistence for paired URL, couch-planned trip queue, and off-unit backups. */
+/** Lightweight local persistence for paired URL, recent URLs, cached Cabin status, trip queue, backups, and phone papers. */
 class CompanionStore(context: Context) {
     private val prefs = context.getSharedPreferences("goodmiles_companion", Context.MODE_PRIVATE)
     private val campBackupFile = File(context.filesDir, "last-camp-backup.json")
     private val goodmilesBackupFile = File(context.filesDir, "last-goodmiles-backup.json")
+    private val lastStatusFile = File(context.filesDir, "last-cabin-status.json")
 
     var cabinUrl: String
         get() = prefs.getString("cabin_url", "").orEmpty()
         set(value) = prefs.edit().putString("cabin_url", value.trim()).apply()
+
+    fun loadRecentUrls(): List<String> {
+        val raw = prefs.getString("recent_urls", null) ?: return emptyList()
+        return runCatching {
+            SimpleJson.parseArray(raw).mapNotNull { it as? String }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    fun recordRecentUrl(url: String) {
+        val normalized = CabinRemoteClient.normalizeBaseUrl(url) ?: return
+        val updated = (listOf(normalized) + loadRecentUrls().filterNot { it == normalized }).take(3)
+        prefs.edit().putString("recent_urls", SimpleJson.encode(updated)).apply()
+    }
 
     @Suppress("UNCHECKED_CAST")
     fun loadQueue(): List<QueuedTripItem> {
@@ -52,6 +66,15 @@ class CompanionStore(context: Context) {
     fun saveGoodmilesBackup(json: String) = goodmilesBackupFile.writeText(json)
 
     fun loadGoodmilesBackup(): String? = goodmilesBackupFile.takeIf { it.exists() }?.readText()
+
+    fun saveLastStatusJson(json: String) {
+        runCatching { lastStatusFile.writeText(json) }
+    }
+
+    fun loadLastStatus(): CabinStatus? =
+        lastStatusFile.takeIf { it.exists() }?.let { file ->
+            runCatching { CabinRemoteClient.parseStatus(file.readText()) }.getOrNull()
+        }
 
     fun saveParked(parked: ParkedRemote) {
         val map =

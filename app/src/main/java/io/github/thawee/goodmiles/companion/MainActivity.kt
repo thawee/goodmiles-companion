@@ -1,22 +1,33 @@
 package io.github.thawee.goodmiles.companion
 
+import android.Manifest
+import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,9 +35,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -38,7 +54,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,13 +71,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -82,17 +108,24 @@ private val CompanionColors =
         error = Color(0xFFEF4444),
     )
 
+private val OkGreen = Color(0xFF22C55E)
+private val WarnAmber = Color(0xFFF59E0B)
+
 class MainActivity : ComponentActivity() {
     private val incomingShare = mutableStateOf<QueuedTripItem?>(null)
+    private val incomingCabinUrl = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         handleIncoming(intent)
         setContent {
             MaterialTheme(colorScheme = CompanionColors) {
                 CompanionApp(
                     sharedItem = incomingShare.value,
+                    sharedCabinUrl = incomingCabinUrl.value,
                     onConsumeShare = { incomingShare.value = null },
+                    onConsumeCabinUrl = { incomingCabinUrl.value = null },
                 )
             }
         }
@@ -105,81 +138,141 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncoming(intent: Intent?) {
         if (intent == null) return
-        val item =
-            when (intent.action) {
-                Intent.ACTION_SEND -> {
-                    val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-                    val url = Regex("https://\\S+").find(text)?.value
-                    val label = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.ifBlank { null }
-                        ?: text.replace(url.orEmpty(), "").trim().ifBlank { "Shared camp link" }
-                    url?.let { QueuedTripItem(System.currentTimeMillis(), label, url = it) }
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                // If user shared a local Cabin QR URL from their camera app, connect directly instead of queuing.
+                val localCabin = CompanionHelpers.extractLocalCabinUrl(text)
+                if (localCabin != null) {
+                    incomingCabinUrl.value = localCabin
+                    return
                 }
-                Intent.ACTION_VIEW -> {
-                    val data = intent.data
-                    if (data?.scheme == "geo") {
-                        val coords = data.schemeSpecificPart.substringBefore('?').split(',')
-                        val lat = coords.getOrNull(0)?.toDoubleOrNull()
-                        val lon = coords.getOrNull(1)?.toDoubleOrNull()
-                        if (lat != null && lon != null) {
-                            QueuedTripItem(System.currentTimeMillis(), "Shared map pin", latitude = lat, longitude = lon)
-                        } else {
-                            null
-                        }
-                    } else {
-                        null
+                val url = Regex("https://\\S+").find(text)?.value
+                val label =
+                    intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.ifBlank { null }
+                        ?: text.replace(url.orEmpty(), "").trim().ifBlank { "Shared camp link" }
+                if (url != null) {
+                    incomingShare.value = QueuedTripItem(System.currentTimeMillis(), label, url = url)
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val data = intent.data
+                if (data?.scheme == "geo") {
+                    val coords = data.schemeSpecificPart.substringBefore('?').split(',')
+                    val lat = coords.getOrNull(0)?.toDoubleOrNull()
+                    val lon = coords.getOrNull(1)?.toDoubleOrNull()
+                    if (lat != null && lon != null) {
+                        incomingShare.value = QueuedTripItem(System.currentTimeMillis(), "Shared map pin", latitude = lat, longitude = lon)
                     }
                 }
-                else -> null
             }
-        if (item != null) incomingShare.value = item
+        }
     }
 }
 
 private enum class Tab(val label: String) {
     CABIN("Cabin"),
     LEVELER("Leveler"),
-    TRIP("Trip & Sync"),
+    TRIP("Trip"),
     VAN("Van & DTC"),
 }
 
 @Composable
 private fun CompanionApp(
     sharedItem: QueuedTripItem?,
+    sharedCabinUrl: String?,
     onConsumeShare: () -> Unit,
+    onConsumeCabinUrl: () -> Unit,
 ) {
     val context = LocalContext.current
     val store = remember(context) { CompanionStore(context) }
     val notifier = remember(context) { AlertNotifier(context) }
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    fun toast(msg: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     var tab by remember { mutableStateOf(Tab.CABIN) }
     var urlInput by remember { mutableStateOf(store.cabinUrl) }
-    var status by remember { mutableStateOf<CabinStatus?>(null) }
+    var recentUrls by remember { mutableStateOf(store.loadRecentUrls()) }
+    var status by remember { mutableStateOf(store.loadLastStatus()) }
     var connected by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
     var queue by remember { mutableStateOf(store.loadQueue()) }
     var goodmilesSummary by remember {
         mutableStateOf(store.loadGoodmilesBackup()?.let { runCatching { GoodmilesBackupParser.parse(it) }.getOrNull() })
     }
     var hasCampBackup by remember { mutableStateOf(store.loadCampBackup() != null) }
     var lastParked by remember { mutableStateOf(store.loadParked()) }
+    var dtcQuery by remember { mutableStateOf("") }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var showConnectionEditor by remember { mutableStateOf(false) }
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            hasNotificationPermission = granted
+            toast(if (granted) "Cabin warning alerts enabled" else "Alerts remain off until enabled in Android Settings")
+        }
+
+    val cameraPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) showQrScanner = true else toast("Camera permission needed to scan QR codes")
+        }
+
+    fun applyCabinUrl(raw: String, feedback: String? = null) {
+        val cleaned = CabinRemoteClient.normalizeBaseUrl(raw) ?: raw.trim()
+        urlInput = cleaned
+        store.cabinUrl = cleaned
+        showConnectionEditor = false
+        if (feedback != null) toast(feedback)
+    }
+
+    fun openQrScanner() {
+        val granted =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            showQrScanner = true
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     val discovered by remember(context) { discoverCabinFlow(context) }.collectAsStateWithLifecycle(emptyList())
+
+    LaunchedEffect(sharedCabinUrl) {
+        if (sharedCabinUrl != null) {
+            applyCabinUrl(sharedCabinUrl, "Connecting to shared Cabin URL…")
+            tab = Tab.CABIN
+            onConsumeCabinUrl()
+        }
+    }
 
     LaunchedEffect(sharedItem) {
         if (sharedItem != null) {
             queue = queue + sharedItem
             store.saveQueue(queue)
-            message = "Queued \"${sharedItem.name}\" for van sync"
+            toast("Queued \"${sharedItem.name}\" for van sync")
             tab = Tab.TRIP
             onConsumeShare()
         }
     }
 
+    // Auto-pick discovered van when URL is empty
     LaunchedEffect(discovered) {
         if (urlInput.isBlank() && discovered.isNotEmpty()) {
-            urlInput = discovered.first().url
-            store.cabinUrl = urlInput
+            applyCabinUrl(discovered.first().url, "Found ${discovered.first().name} on Wi-Fi")
         }
     }
 
@@ -190,12 +283,18 @@ private fun CompanionApp(
             return@LaunchedEffect
         }
         while (true) {
-            val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatus(base) }.getOrNull() }
+            val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatusWithRaw(base) }.getOrNull() }
             if (fetched != null) {
-                status = fetched
+                val (raw, parsed) = fetched
+                status = parsed
+                if (!connected) {
+                    store.recordRecentUrl(base)
+                    recentUrls = store.loadRecentUrls()
+                }
                 connected = true
-                notifier.onDevicesUpdated(fetched.devices)
-                fetched.parked?.let { p ->
+                store.saveLastStatusJson(raw)
+                notifier.onDevicesUpdated(parsed.devices)
+                parsed.parked?.let { p ->
                     if (lastParked != p) {
                         lastParked = p
                         store.saveParked(p)
@@ -208,15 +307,45 @@ private fun CompanionApp(
         }
     }
 
+    val activeWarningsCount =
+        (status?.devices?.count { it.warning != null } ?: 0) +
+            (if (status?.goodmiles?.dtcCodes?.isNotEmpty() == true) 1 else 0)
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
                         onClick = { tab = t },
-                        icon = { Text(t.label.take(2).uppercase(), fontWeight = FontWeight.Bold) },
+                        icon = {
+                            val badgeCount =
+                                when (t) {
+                                    Tab.CABIN -> activeWarningsCount
+                                    Tab.TRIP -> queue.size
+                                    else -> 0
+                                }
+                            BadgedBox(
+                                badge = {
+                                    if (badgeCount > 0) {
+                                        Badge(
+                                            containerColor = if (t == Tab.CABIN) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        ) {
+                                            Text(badgeCount.toString(), fontSize = 10.sp)
+                                        }
+                                    }
+                                },
+                            ) {
+                                when (t) {
+                                    Tab.CABIN -> CabinTabIcon()
+                                    Tab.LEVELER -> LevelerTabIcon()
+                                    Tab.TRIP -> TripTabIcon()
+                                    Tab.VAN -> VanTabIcon()
+                                }
+                            }
+                        },
                         label = { Text(t.label, maxLines = 1) },
                     )
                 }
@@ -228,31 +357,87 @@ private fun CompanionApp(
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Goodmiles Companion", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-            if (message.isNotBlank()) {
-                Text(message, color = MaterialTheme.colorScheme.secondary, fontSize = 14.sp)
+            // Compact brand header with live status pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Goodmiles Companion", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    val sub =
+                        when {
+                            connected -> "Live · ${CompanionHelpers.shortHostLabel(urlInput)}"
+                            status != null -> "Offline · Cached ${CompanionHelpers.relativeTimeLabel(status!!.timestampMs)}"
+                            else -> "Local Wi-Fi Remote · Zero Cloud"
+                        }
+                    Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (connected) OkGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant)
+                            .border(
+                                1.dp,
+                                if (connected) OkGreen.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(999.dp),
+                            ).clickable {
+                                tab = Tab.CABIN
+                                showConnectionEditor = !showConnectionEditor
+                            }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (connected) OkGreen else WarnAmber))
+                    Text(
+                        if (connected) "Connected" else "Pair Van",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (connected) OkGreen else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
+
             when (tab) {
                 Tab.CABIN ->
                     CabinTab(
                         urlInput = urlInput,
-                        onUrlChange = {
-                            urlInput = it
-                            store.cabinUrl = it
-                        },
+                        onUrlChange = { applyCabinUrl(it) },
+                        onScanQr = ::openQrScanner,
+                        onFeedback = ::toast,
                         discovered = discovered,
+                        recentUrls = recentUrls,
                         connected = connected,
+                        showEditor = !connected || showConnectionEditor,
+                        onToggleEditor = { showConnectionEditor = !showConnectionEditor },
                         status = status,
                         parked = status?.parked ?: lastParked,
+                        hasNotificationPermission = hasNotificationPermission,
+                        onRequestNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
+                        onInspectDtc = { code ->
+                            dtcQuery = code
+                            tab = Tab.VAN
+                        },
                         onToggleChecklist = { item ->
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.toggleChecklist(urlInput, item) }.getOrNull() }
                                 if (res?.ok == true) {
-                                    status = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatus(urlInput) }.getOrNull() } ?: status
+                                    val refreshed = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatusWithRaw(urlInput) }.getOrNull() }
+                                    if (refreshed != null) {
+                                        status = refreshed.second
+                                        store.saveLastStatusJson(refreshed.first)
+                                    }
+                                } else {
+                                    toast("Connect to Goodmiles Cabin to update checklist")
                                 }
                             }
                         },
@@ -267,6 +452,7 @@ private fun CompanionApp(
                         onAddQueue = { item ->
                             queue = queue + item
                             store.saveQueue(queue)
+                            toast("Added \"${item.name}\" to queue")
                         },
                         onRemoveQueue = { id ->
                             queue = queue.filterNot { it.id == id }
@@ -292,7 +478,7 @@ private fun CompanionApp(
                                 }
                                 queue = remaining
                                 store.saveQueue(queue)
-                                message = "Synced $sent item(s) to Goodmiles Cabin"
+                                toast("Synced $sent item(s) to Goodmiles Cabin")
                             }
                         },
                         onPullBackup = {
@@ -301,30 +487,43 @@ private fun CompanionApp(
                                 if (json != null) {
                                     store.saveCampBackup(json)
                                     hasCampBackup = true
-                                    message = "Saved latest Camp backup on phone"
+                                    toast("Saved latest Camp backup on phone")
                                 } else {
-                                    message = "Could not download Camp backup"
+                                    toast("Could not download Camp backup")
                                 }
+                            }
+                        },
+                        onRestoreBackup = {
+                            scope.launch {
+                                val saved = store.loadCampBackup()
+                                if (saved == null) {
+                                    toast("No Camp backup saved on phone yet")
+                                    return@launch
+                                }
+                                val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.uploadBackup(urlInput, saved) }.getOrNull() }
+                                toast(res?.message ?: "Restore failed")
                             }
                         },
                         onUploadPlaces = { bytes ->
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.uploadPlaces(urlInput, bytes) }.getOrNull() }
-                                message = res?.message ?: "Upload failed"
+                                toast(res?.message ?: "Upload failed")
                             }
                         },
                     )
                 Tab.VAN ->
                     VanDtcTab(
                         summary = goodmilesSummary,
+                        query = dtcQuery,
+                        onQueryChange = { dtcQuery = it },
                         onImportGoodmilesBackup = { text ->
                             val parsed = runCatching { GoodmilesBackupParser.parse(text) }.getOrNull()
                             if (parsed != null) {
                                 store.saveGoodmilesBackup(text)
                                 goodmilesSummary = parsed
-                                message = "Loaded Goodmiles backup for ${parsed.name}"
+                                toast("Loaded Goodmiles backup for ${parsed.name}")
                             } else {
-                                message = "Could not read Goodmiles backup JSON"
+                                toast("Could not read Goodmiles backup JSON")
                             }
                         },
                     )
@@ -332,48 +531,198 @@ private fun CompanionApp(
             Spacer(Modifier.height(12.dp))
         }
     }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onScanned = { scanned ->
+                showQrScanner = false
+                val extracted = CompanionHelpers.extractLocalCabinUrl(scanned) ?: CabinRemoteClient.normalizeBaseUrl(scanned)
+                if (extracted != null) {
+                    applyCabinUrl(extracted, "QR scanned — connecting to ${CompanionHelpers.shortHostLabel(extracted)}")
+                } else {
+                    toast("QR code didn't contain a valid Cabin URL")
+                }
+            },
+            onDismiss = { showQrScanner = false },
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CabinTab(
     urlInput: String,
     onUrlChange: (String) -> Unit,
+    onScanQr: () -> Unit,
+    onFeedback: (String) -> Unit,
     discovered: List<DiscoveredCabin>,
+    recentUrls: List<String>,
     connected: Boolean,
+    showEditor: Boolean,
+    onToggleEditor: () -> Unit,
     status: CabinStatus?,
     parked: ParkedRemote?,
+    hasNotificationPermission: Boolean,
+    onRequestNotifications: () -> Unit,
+    onInspectDtc: (String) -> Unit,
     onToggleChecklist: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    SectionCard("Connection") {
-        Text(
-            if (connected) "Connected to ${status?.app} ${status?.version}" else "Offline — open Phone Remote in Goodmiles Cabin on the same Wi-Fi/hotspot",
-            color = if (connected) Color(0xFF22C55E) else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 14.sp,
-        )
-        if (discovered.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            discovered.forEach { van ->
+    var draftUrl by remember(urlInput) { mutableStateOf(urlInput) }
+
+    fun readClipboardUrl(): String? {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return null
+        val clip = cm.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        val text = clip.getItemAt(0).coerceToText(context)?.toString()
+        return CompanionHelpers.extractLocalCabinUrl(text) ?: CabinRemoteClient.normalizeBaseUrl(text.orEmpty())
+    }
+
+    if (showEditor) {
+        val clipboardUrl = remember(showEditor, connected) { readClipboardUrl() }
+        SectionCard(if (connected) "Cabin Connection" else "Pair with Goodmiles Cabin") {
+            Text(
+                if (connected) {
+                    "Connected to ${status?.app} ${status?.version}"
+                } else {
+                    "Open Goodmiles Cabin → Camp → Phone Remote on the same Wi-Fi/hotspot, then scan the QR or tap a discovered van."
+                },
+                color = if (connected) OkGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            // Primary 1-tap pairing actions: Scan QR + Paste URL
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { onUrlChange(van.url) },
+                    onClick = onScanQr,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    QrScanIcon(size = 18.dp, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Scan QR")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val pasted = readClipboardUrl()
+                        if (pasted != null) {
+                            draftUrl = pasted
+                            onUrlChange(pasted)
+                            onFeedback("Pasted & connecting to ${CompanionHelpers.shortHostLabel(pasted)}")
+                        } else {
+                            onFeedback("No Cabin URL found on clipboard")
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Paste URL")
+                }
+            }
+
+            if (clipboardUrl != null && clipboardUrl != urlInput && CompanionHelpers.isLikelyLocalCabinUrl(clipboardUrl)) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        draftUrl = clipboardUrl
+                        onUrlChange(clipboardUrl)
+                        onFeedback("Connecting to clipboard URL…")
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Connect to ${van.name} (auto-discovered)")
+                    Text("Use copied: ${CompanionHelpers.shortHostLabel(clipboardUrl)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            if (discovered.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                discovered.forEach { van ->
+                    Button(
+                        onClick = {
+                            draftUrl = van.url
+                            onUrlChange(van.url)
+                            onFeedback("Connecting to ${van.name}…")
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Tap to Connect: ${van.name} (${CompanionHelpers.shortHostLabel(van.url)})")
+                    }
+                }
+            }
+
+            if (recentUrls.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text("Recent vans", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    recentUrls.forEach { recent ->
+                        Text(
+                            text = CompanionHelpers.shortHostLabel(recent),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable {
+                                        draftUrl = recent
+                                        onUrlChange(recent)
+                                    }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = draftUrl,
+                onValueChange = { draftUrl = it },
+                label = { Text("Or enter IP:port/token manually") },
+                singleLine = true,
+                trailingIcon = {
+                    if (draftUrl.isNotEmpty()) {
+                        TextButton(onClick = {
+                            draftUrl = ""
+                            onUrlChange("")
+                        }) { Text("Clear", fontSize = 12.sp) }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (draftUrl.trim() != urlInput.trim() && draftUrl.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = { onUrlChange(draftUrl) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Connect")
+                }
+            }
+            if (connected) {
+                TextButton(onClick = onToggleEditor, modifier = Modifier.align(Alignment.End)) {
+                    Text("Hide connection panel")
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = urlInput,
-            onValueChange = onUrlChange,
-            label = { Text("Cabin Remote URL (from QR code)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+    }
+
+    if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        SectionCard("Phone Warning Alerts") {
+            Text(
+                "Allow notifications so Companion alerts you if your house battery runs low or the fridge warms up.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) {
+                Text("Enable Warning Notifications")
+            }
+        }
     }
 
     status?.goodmiles?.let { gm ->
-        SectionCard(gm.carName ?: "Goodmiles OBD") {
+        SectionCard(gm.carName ?: "Goodmiles OBD", badge = if (connected) "LIVE" else "CACHED") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 MetricBox("Connection", gm.connection.replaceFirstChar { it.uppercase() })
                 gm.coolantC?.let { MetricBox("Coolant", "$it °C") }
@@ -393,34 +742,46 @@ private fun CabinTab(
                 Text(
                     "Service: $svc",
                     fontSize = 13.sp,
-                    color = if (gm.nextServiceOverdue) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (gm.nextServiceOverdue) WarnAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             gm.expiringPaper?.let { paper ->
                 Spacer(Modifier.height(4.dp))
-                Text("Paper: $paper", fontSize = 13.sp, color = Color(0xFFF59E0B), fontWeight = FontWeight.SemiBold)
+                Text("Paper: $paper", fontSize = 13.sp, color = WarnAmber, fontWeight = FontWeight.SemiBold)
             }
             if (gm.dtcCodes.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Active DTCs: ${gm.dtcCodes.joinToString(", ")}",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Bold,
-                )
+                Spacer(Modifier.height(8.dp))
+                Text("Active fault codes (tap to explain):", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    gm.dtcCodes.forEach { code ->
+                        Text(
+                            text = "$code →",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.error)
+                                    .clickable { onInspectDtc(code) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
             }
         }
     }
 
     parked?.let { pin ->
-        SectionCard("Where I Parked (Saved on Phone)") {
+        SectionCard("Where I Parked", badge = CompanionHelpers.relativeTimeLabel(pin.savedAtMs)) {
             Text(
                 pin.label ?: "${"%.5f".format(pin.latitude)}, ${"%.5f".format(pin.longitude)}",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "Synced from Goodmiles Cabin — works offline even after walking away from van Wi-Fi.",
+                "Saved on your phone — works offline even away from van Wi-Fi.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -438,7 +799,7 @@ private fun CabinTab(
     }
 
     status?.tonight?.let { t ->
-        SectionCard("Tonight · ${t.spotName}") {
+        SectionCard("Tonight · ${t.spotName}", badge = if (connected) "LIVE" else "CACHED") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 MetricBox("Lowest", "${t.lowC.roundToInt()}°C")
                 MetricBox("Rain", if (t.rainMm > 0) "${"%.1f".format(t.rainMm)} mm" else "Dry")
@@ -451,7 +812,7 @@ private fun CabinTab(
     }
 
     if (status != null && status.devices.isNotEmpty()) {
-        SectionCard("Camp Devices") {
+        SectionCard("Camp Devices", badge = if (connected) "LIVE" else "CACHED") {
             status.devices.forEach { dev ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -483,10 +844,10 @@ private fun CabinTab(
         SectionCard("Before Leaving") {
             status.checklist.forEach { item ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onToggleChecklist(item.item) }.padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = connected) { onToggleChecklist(item.item) }.padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(checked = item.ticked, onCheckedChange = { onToggleChecklist(item.item) })
+                    Checkbox(checked = item.ticked, enabled = connected, onCheckedChange = { onToggleChecklist(item.item) })
                     Text(item.item, fontSize = 16.sp)
                 }
             }
@@ -500,11 +861,19 @@ private fun LevelerTab(
     connected: Boolean,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var localPitch by remember { mutableDoubleStateOf(0.0) }
     var localRoll by remember { mutableDoubleStateOf(0.0) }
     var zeroPitch by remember { mutableDoubleStateOf(0.0) }
     var zeroRoll by remember { mutableDoubleStateOf(0.0) }
     var hasLocal by remember { mutableStateOf(false) }
+
+    // Keep phone screen awake while outside placing wheel leveling blocks
+    DisposableEffect(context) {
+        val window = (context as? Activity)?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
 
     DisposableEffect(context, connected) {
         if (connected && remoteLevel != null) return@DisposableEffect onDispose {}
@@ -535,38 +904,82 @@ private fun LevelerTab(
     val usingVan = vanLevel != null
     val pitch = vanLevel?.pitchDeg ?: (localPitch - zeroPitch)
     val roll = vanLevel?.rollDeg ?: (localRoll - zeroRoll)
-    val isLevel = vanLevel?.isLevel ?: (abs(pitch) <= 1.5 && abs(roll) <= 1.5)
+    val guidance = CompanionHelpers.levelerAdvice(pitch, roll)
 
-    SectionCard(if (usingVan) "Live Van Leveler (from Head Unit)" else "Phone Tilt Sensor (Local Fallback)") {
-        Text(
-            if (usingVan) "Stand outside placing leveling blocks while watching your head unit's live pitch and roll."
-            else "Connect to Goodmiles Cabin to stream the van's calibrated leveler, or lay your phone flat on a counter.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 14.sp,
-        )
-        Spacer(Modifier.height(16.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(220.dp)) {
-                val r = size.minDimension / 2f - 8f
-                val c = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(Color(0xFF31466D), radius = r, center = c, style = Stroke(4f))
-                drawCircle(Color(0xFF31466D), radius = r * 0.22f, center = c, style = Stroke(3f))
-                drawLine(Color(0xFF243454), Offset(c.x - r, c.y), Offset(c.x + r, c.y), 2f)
-                drawLine(Color(0xFF243454), Offset(c.x, c.y - r), Offset(c.x, c.y + r), 2f)
-                val dx = (roll / 10.0).coerceIn(-1.0, 1.0).toFloat() * (r - 22f)
-                val dy = (pitch / 10.0).coerceIn(-1.0, 1.0).toFloat() * (r - 22f)
-                drawCircle(
-                    color = if (isLevel) Color(0xFF22C55E) else Color(0xFFF59E0B),
-                    radius = 20f,
-                    center = Offset(c.x + dx, c.y + dy),
-                )
-            }
+    // Haptic buzz the moment the van hits Level!
+    var wasLevel by remember { mutableStateOf(false) }
+    LaunchedEffect(guidance.isLevel) {
+        if (guidance.isLevel && !wasLevel) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         }
-        Spacer(Modifier.height(16.dp))
+        wasLevel = guidance.isLevel
+    }
+
+    SectionCard(
+        title = if (usingVan) "Live Van Leveler (Head Unit)" else "Phone Tilt Sensor (Offline)",
+        badge = "SCREEN AWAKE",
+    ) {
+        // Plain-English outdoor wheel-block guidance banner
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (guidance.isLevel) OkGreen.copy(alpha = 0.16f) else WarnAmber.copy(alpha = 0.16f))
+                    .border(
+                        1.dp,
+                        if (guidance.isLevel) OkGreen else WarnAmber,
+                        RoundedCornerShape(12.dp),
+                    ).padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                guidance.headline,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (guidance.isLevel) OkGreen else WarnAmber,
+            )
+            Text(guidance.detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("FRONT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("L", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Canvas(Modifier.size(216.dp)) {
+                    val r = size.minDimension / 2f - 8f
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    // Subtle campervan top-down outline
+                    val vanW = r * 0.72f
+                    val vanH = r * 1.32f
+                    drawRoundRect(
+                        color = Color(0xFF1D2B47),
+                        topLeft = Offset(c.x - vanW / 2f, c.y - vanH / 2f),
+                        size = Size(vanW, vanH),
+                        cornerRadius = CornerRadius(24f, 24f),
+                    )
+                    drawCircle(Color(0xFF31466D), radius = r, center = c, style = Stroke(4f))
+                    drawCircle(Color(0xFF31466D), radius = r * 0.22f, center = c, style = Stroke(3f))
+                    drawLine(Color(0xFF243454), Offset(c.x - r, c.y), Offset(c.x + r, c.y), 2f)
+                    drawLine(Color(0xFF243454), Offset(c.x, c.y - r), Offset(c.x, c.y + r), 2f)
+                    val dx = (roll / 10.0).coerceIn(-1.0, 1.0).toFloat() * (r - 22f)
+                    val dy = (pitch / 10.0).coerceIn(-1.0, 1.0).toFloat() * (r - 22f)
+                    drawCircle(
+                        color = if (guidance.isLevel) OkGreen else WarnAmber,
+                        radius = 20f,
+                        center = Offset(c.x + dx, c.y + dy),
+                    )
+                }
+                Text("R", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("REAR", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             MetricBox("Pitch", "${"%.1f".format(pitch)}°")
             MetricBox("Roll", "${"%.1f".format(roll)}°")
-            MetricBox("Status", if (isLevel) "Level" else "Adjust", warn = !isLevel)
+            MetricBox("Status", if (guidance.isLevel) "Level" else "Adjust", warn = !guidance.isLevel)
         }
         if (!usingVan) {
             Spacer(Modifier.height(12.dp))
@@ -593,11 +1006,13 @@ private fun TripSyncTab(
     onRemoveQueue: (Long) -> Unit,
     onSyncQueue: () -> Unit,
     onPullBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onUploadPlaces: (ByteArray) -> Unit,
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var confirmRestore by remember { mutableStateOf(false) }
 
     val pickGpx =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -607,7 +1022,7 @@ private fun TripSyncTab(
         }
 
     SectionCard("Plan Camp Spots & Links (Couch Queue)") {
-        Text("Add links here or Share any Google Maps pin to Goodmiles Companion, then push to your van in one tap.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+        Text("Share any Google Maps pin to Goodmiles Companion or add a link below, then push to your van in one tap.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Spot or map name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
@@ -621,23 +1036,29 @@ private fun TripSyncTab(
                     url = ""
                 }
             },
+            enabled = url.trim().startsWith("https://"),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Add to queue")
+            Text("Add to Couch Queue")
         }
-        if (queue.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
+    }
+
+    if (queue.isNotEmpty()) {
+        SectionCard("Waiting to Push to Van (${queue.size})") {
             queue.forEach { item ->
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(item.name, fontWeight = FontWeight.SemiBold)
-                        Text(item.url ?: "${item.latitude}, ${item.longitude}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        Text(item.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        val detail = item.url ?: "${item.latitude}, ${item.longitude}"
+                        Text(detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    OutlinedButton(onClick = { onRemoveQueue(item.id) }) { Text("Remove") }
+                    OutlinedButton(onClick = { onRemoveQueue(item.id) }) {
+                        Text("Remove")
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -668,19 +1089,45 @@ private fun TripSyncTab(
             Text(if (hasCampBackup) "Refresh Camp backup copy on phone" else "Download Camp backup to phone")
         }
         if (hasCampBackup) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { confirmRestore = true },
+                enabled = connected,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Restore saved backup to Van")
+            }
             Spacer(Modifier.height(6.dp))
-            Text("An off-unit copy of your Camp backup is saved on this phone.", color = Color(0xFF22C55E), fontSize = 13.sp)
+            Text("An off-unit copy of your Camp backup is saved safely on this phone.", color = OkGreen, fontSize = 12.sp)
         }
+    }
+
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text("Restore Camp backup to Van?") },
+            text = { Text("This pushes your phone's saved Camp links, checklist, devices, level zero, and spots to Goodmiles Cabin.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRestore = false
+                    onRestoreBackup()
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRestore = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 
 @Composable
 private fun VanDtcTab(
     summary: GoodmilesVehicleSummary?,
+    query: String,
+    onQueryChange: (String) -> Unit,
     onImportGoodmilesBackup: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
     var shownCount by remember { mutableIntStateOf(6) }
     val results = remember(query) { DtcLookup.search(query) }
 
@@ -691,9 +1138,9 @@ private fun VanDtcTab(
             if (text != null) onImportGoodmilesBackup(text)
         }
 
-    SectionCard("Goodmiles Van & Service Mirror") {
+    SectionCard("Goodmiles Van, Service & Papers Mirror") {
         if (summary == null) {
-            Text("Import a Goodmiles Maintenance backup JSON file to inspect fuel economy, tank range, and service intervals on your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+            Text("Import a Goodmiles Maintenance backup JSON file to inspect fuel economy, tank range, service intervals, and vehicle paper expiry dates on your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         } else {
             Text(summary.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
@@ -709,7 +1156,7 @@ private fun VanDtcTab(
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(svc.name, fontSize = 14.sp)
                         val left = svc.kmLeft?.let { if (it <= 0) "Due now" else "%,d km left".format(it) } ?: "Set schedule"
-                        Text(left, fontSize = 14.sp, color = if ((svc.kmLeft ?: 1) <= 1000) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(left, fontSize = 14.sp, color = if ((svc.kmLeft ?: 1) <= 1000) WarnAmber else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -733,7 +1180,7 @@ private fun VanDtcTab(
                         val color =
                             when {
                                 paper.isExpired -> MaterialTheme.colorScheme.error
-                                paper.isExpiringSoon -> Color(0xFFF59E0B)
+                                paper.isExpiringSoon -> WarnAmber
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         Text(statusText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color)
@@ -751,10 +1198,15 @@ private fun VanDtcTab(
         OutlinedTextField(
             value = query,
             onValueChange = {
-                query = it
+                onQueryChange(it)
                 shownCount = 10
             },
             label = { Text("Search code or symptom (e.g. P0299, P1186, turbo)") },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    TextButton(onClick = { onQueryChange("") }) { Text("Clear", fontSize = 12.sp) }
+                }
+            },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -769,7 +1221,7 @@ private fun VanDtcTab(
                         .padding(10.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(dtc.code, fontWeight = FontWeight.ExtraBold, color = if (dtc.urgent) Color(0xFFF59E0B) else MaterialTheme.colorScheme.primary)
+                    Text(dtc.code, fontWeight = FontWeight.ExtraBold, color = if (dtc.urgent) WarnAmber else MaterialTheme.colorScheme.primary)
                     Text(dtc.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 }
                 Text(dtc.advice, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -790,14 +1242,34 @@ private fun VanDtcTab(
 @Composable
 private fun SectionCard(
     title: String,
-    content: @Composable () -> Unit,
+    badge: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
 ) = Card(
     modifier = Modifier.fillMaxWidth(),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     shape = RoundedCornerShape(16.dp),
 ) {
     Column(Modifier.padding(16.dp)) {
-        Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (badge != null) {
+                Text(
+                    badge,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (badge == "LIVE") OkGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         content()
     }
@@ -809,6 +1281,6 @@ private fun MetricBox(
     value: String,
     warn: Boolean = false,
 ) = Column {
-    Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (warn) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface)
+    Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (warn) WarnAmber else MaterialTheme.colorScheme.onSurface)
     Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

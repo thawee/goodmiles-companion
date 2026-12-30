@@ -87,4 +87,37 @@ class CompanionCoreTest {
         assertNotNull(unknownGearbox.firstOrNull())
         assertTrue(unknownGearbox.first().urgent)
     }
+
+    @Test
+    fun extractsLocalCabinUrlsFromClipboardAndShareText() {
+        assertEquals(
+            "http://192.168.43.1:5000/abc123/",
+            CompanionHelpers.extractLocalCabinUrl("Open http://192.168.43.1:5000/abc123 on your phone"),
+        )
+        assertEquals(
+            "http://10.0.0.5:8080/tok/",
+            CompanionHelpers.extractLocalCabinUrl("10.0.0.5:8080/tok"),
+        )
+        assertNull(CompanionHelpers.extractLocalCabinUrl("https://maps.app.goo.gl/abc123"))
+        assertEquals("192.168.43.1:5000", CompanionHelpers.shortHostLabel("http://192.168.43.1:5000/abc123/"))
+    }
+
+    @Test
+    fun generatesClearOutdoorLevelerAdvice() {
+        assertTrue(CompanionHelpers.levelerAdvice(0.4, -0.9).isLevel)
+        val frontLeft = CompanionHelpers.levelerAdvice(2.5, 2.2)
+        assertFalse(frontLeft.isLevel)
+        assertEquals("Raise Front-Left", frontLeft.headline)
+
+        val rearRight = CompanionHelpers.levelerAdvice(-3.0, -2.0)
+        assertEquals("Raise Rear-Right", rearRight.headline)
+    }
+
+    @Test
+    fun formatsRelativeTimestamps() {
+        val now = 1_700_000_000_000L
+        assertEquals("Just now", CompanionHelpers.relativeTimeLabel(now - 20_000L, now))
+        assertEquals("12 min ago", CompanionHelpers.relativeTimeLabel(now - 12 * 60_000L, now))
+        assertEquals("3 hr ago", CompanionHelpers.relativeTimeLabel(now - 3 * 3_600_000L, now))
+    }
 }
