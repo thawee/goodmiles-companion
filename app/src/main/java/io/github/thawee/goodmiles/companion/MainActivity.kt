@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -161,6 +162,7 @@ private fun CompanionApp(
         mutableStateOf(store.loadGoodmilesBackup()?.let { runCatching { GoodmilesBackupParser.parse(it) }.getOrNull() })
     }
     var hasCampBackup by remember { mutableStateOf(store.loadCampBackup() != null) }
+    var lastParked by remember { mutableStateOf(store.loadParked()) }
 
     val discovered by remember(context) { discoverCabinFlow(context) }.collectAsStateWithLifecycle(emptyList())
 
@@ -193,6 +195,12 @@ private fun CompanionApp(
                 status = fetched
                 connected = true
                 notifier.onDevicesUpdated(fetched.devices)
+                fetched.parked?.let { p ->
+                    if (lastParked != p) {
+                        lastParked = p
+                        store.saveParked(p)
+                    }
+                }
             } else {
                 connected = false
             }
@@ -239,6 +247,7 @@ private fun CompanionApp(
                         discovered = discovered,
                         connected = connected,
                         status = status,
+                        parked = status?.parked ?: lastParked,
                         onToggleChecklist = { item ->
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.toggleChecklist(urlInput, item) }.getOrNull() }
@@ -332,8 +341,10 @@ private fun CabinTab(
     discovered: List<DiscoveredCabin>,
     connected: Boolean,
     status: CabinStatus?,
+    parked: ParkedRemote?,
     onToggleChecklist: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     SectionCard("Connection") {
         Text(
             if (connected) "Connected to ${status?.app} ${status?.version}" else "Offline — open Phone Remote in Goodmiles Cabin on the same Wi-Fi/hotspot",
@@ -362,11 +373,66 @@ private fun CabinTab(
     }
 
     status?.goodmiles?.let { gm ->
-        SectionCard("Goodmiles OBD") {
+        SectionCard(gm.carName ?: "Goodmiles OBD") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 MetricBox("Connection", gm.connection.replaceFirstChar { it.uppercase() })
                 gm.coolantC?.let { MetricBox("Coolant", "$it °C") }
-                gm.atfC?.let { MetricBox("ATF", "$it °C") }
+                gm.rpm?.let { MetricBox("RPM", "%,d".format(it)) }
+                gm.batteryV?.let { MetricBox("Battery", "${"%.1f".format(it)}V") }
+            }
+            if (gm.boostKpa != null || gm.rangeKm != null || gm.atfC != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    gm.boostKpa?.let { MetricBox("Boost", "$it kPa") }
+                    gm.rangeKm?.let { MetricBox("Est. range", "~%,d km".format(it)) }
+                    gm.atfC?.let { MetricBox("ATF", "$it °C") }
+                }
+            }
+            gm.nextService?.let { svc ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Service: $svc",
+                    fontSize = 13.sp,
+                    color = if (gm.nextServiceOverdue) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            gm.expiringPaper?.let { paper ->
+                Spacer(Modifier.height(4.dp))
+                Text("Paper: $paper", fontSize = 13.sp, color = Color(0xFFF59E0B), fontWeight = FontWeight.SemiBold)
+            }
+            if (gm.dtcCodes.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Active DTCs: ${gm.dtcCodes.joinToString(", ")}",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+
+    parked?.let { pin ->
+        SectionCard("Where I Parked (Saved on Phone)") {
+            Text(
+                pin.label ?: "${"%.5f".format(pin.latitude)}, ${"%.5f".format(pin.longitude)}",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Synced from Goodmiles Cabin — works offline even after walking away from van Wi-Fi.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    val uri = Uri.parse("geo:${pin.latitude},${pin.longitude}?q=${pin.latitude},${pin.longitude}(Parked+Van)")
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Walk Back to Van (Open in Maps)")
             }
         }
     }
@@ -644,6 +710,33 @@ private fun VanDtcTab(
                         Text(svc.name, fontSize = 14.sp)
                         val left = svc.kmLeft?.let { if (it <= 0) "Due now" else "%,d km left".format(it) } ?: "Set schedule"
                         Text(left, fontSize = 14.sp, color = if ((svc.kmLeft ?: 1) <= 1000) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (summary.papers.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text("Vehicle papers & expiry", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                summary.papers.forEach { paper ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(paper.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            val meta = listOfNotNull(paper.reference, paper.note).joinToString(" · ")
+                            if (meta.isNotBlank()) Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        val statusText =
+                            when {
+                                paper.daysLeft == null -> paper.expiryDate ?: "No date"
+                                paper.daysLeft < 0 -> "Expired ${-paper.daysLeft}d ago"
+                                paper.daysLeft == 0L -> "Expires today"
+                                else -> "${paper.daysLeft}d left"
+                            }
+                        val color =
+                            when {
+                                paper.isExpired -> MaterialTheme.colorScheme.error
+                                paper.isExpiringSoon -> Color(0xFFF59E0B)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        Text(statusText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color)
                     }
                 }
             }

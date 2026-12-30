@@ -14,12 +14,29 @@ data class CabinStatus(
     val devices: List<DeviceRemote> = emptyList(),
     val checklist: List<ChecklistRemote> = emptyList(),
     val spotsCount: Int = 0,
+    val parked: ParkedRemote? = null,
 )
 
 data class GoodmilesRemote(
     val connection: String,
     val coolantC: Int? = null,
     val atfC: Int? = null,
+    val rpm: Int? = null,
+    val batteryV: Double? = null,
+    val boostKpa: Int? = null,
+    val rangeKm: Int? = null,
+    val nextService: String? = null,
+    val nextServiceOverdue: Boolean = false,
+    val carName: String? = null,
+    val dtcCodes: List<String> = emptyList(),
+    val expiringPaper: String? = null,
+)
+
+data class ParkedRemote(
+    val latitude: Double,
+    val longitude: Double,
+    val savedAtMs: Long,
+    val label: String? = null,
 )
 
 data class TonightRemote(
@@ -123,7 +140,30 @@ object CabinRemoteClient {
                 connection = it.str("connection") ?: "inactive",
                 coolantC = it.intVal("coolantC"),
                 atfC = it.intVal("atfC"),
+                rpm = it.intVal("rpm"),
+                batteryV = it.doubleVal("batteryV"),
+                boostKpa = it.intVal("boostKpa"),
+                rangeKm = it.intVal("rangeKm"),
+                nextService = it.str("nextService"),
+                nextServiceOverdue = it.boolVal("nextServiceOverdue"),
+                carName = it.str("carName"),
+                dtcCodes = it.arr("dtcCodes").mapNotNull { c -> c as? String }.filter { c -> c.isNotBlank() },
+                expiringPaper = it.str("expiringPaper"),
             )
+        }
+        val parked = obj.obj("parked")?.let { p ->
+            val lat = p.doubleVal("latitude")
+            val lon = p.doubleVal("longitude")
+            if (lat != null && lon != null) {
+                ParkedRemote(
+                    latitude = lat,
+                    longitude = lon,
+                    savedAtMs = p.longVal("savedAtMs") ?: 0L,
+                    label = p.str("label"),
+                )
+            } else {
+                null
+            }
         }
         val tonight = obj.obj("tonight")?.let {
             TonightRemote(
@@ -170,6 +210,7 @@ object CabinRemoteClient {
             devices = devices,
             checklist = checklist,
             spotsCount = obj.intVal("spotsCount") ?: 0,
+            parked = parked,
         )
     }
 

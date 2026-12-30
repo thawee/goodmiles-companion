@@ -1,5 +1,7 @@
 package io.github.thawee.goodmiles.companion
 
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 data class GoodmilesVehicleSummary(
@@ -10,6 +12,7 @@ data class GoodmilesVehicleSummary(
     val estimatedRangeKm: Int?,
     val fillUps: List<GoodmilesFillUpSummary>,
     val services: List<GoodmilesServiceSummary>,
+    val papers: List<GoodmilesPaperSummary> = emptyList(),
 )
 
 data class GoodmilesFillUpSummary(
@@ -29,10 +32,23 @@ data class GoodmilesServiceSummary(
     val kmLeft: Int?,
 )
 
-/** Parses a Goodmiles Maintenance & Fuel JSON backup so your van's records are readable on your phone. */
+data class GoodmilesPaperSummary(
+    val title: String,
+    val kind: String,
+    val expiryDate: String?,
+    val daysLeft: Long?,
+    val soonDays: Int,
+    val reference: String?,
+    val note: String?,
+) {
+    val isExpired: Boolean get() = daysLeft != null && daysLeft < 0
+    val isExpiringSoon: Boolean get() = daysLeft != null && daysLeft in 0..soonDays.toLong()
+}
+
+/** Parses a Goodmiles Maintenance & Fuel JSON backup so your van's records & vehicle papers are readable on your phone. */
 object GoodmilesBackupParser {
     @Suppress("UNCHECKED_CAST")
-    fun parse(jsonText: String): GoodmilesVehicleSummary {
+    fun parse(jsonText: String, today: LocalDate = LocalDate.now()): GoodmilesVehicleSummary {
         val root = SimpleJson.parseObject(jsonText)
         val cars = root.arr("cars").mapNotNull { it as? Map<String, Any?> }
         require(cars.isNotEmpty()) { "Backup has no vehicles" }
@@ -53,15 +69,16 @@ object GoodmilesBackupParser {
         val fillUps =
             root.arr("fillUps").mapNotNull { it as? Map<String, Any?> }.mapNotNull { f ->
                 if ((f.longVal("carId") ?: carId) != carId) return@mapNotNull null
-                val km = f.intVal("odometerKm") ?: 0
+                val km = f.intVal("km") ?: f.intVal("odometerKm") ?: 0
                 if (odometerKm == null || km > odometerKm) odometerKm = km
-                val day = f.longVal("day")
-                val dateLabel = f.str("date") ?: day?.let { runCatching { java.time.LocalDate.ofEpochDay(it).toString() }.getOrNull() }.orEmpty()
+                val day = f.longVal("epochDay") ?: f.longVal("day")
+                val dateLabel = f.str("date") ?: day?.let { runCatching { LocalDate.ofEpochDay(it).toString() }.getOrNull() }.orEmpty()
+                val litres = f.doubleVal("litres") ?: f.intVal("centilitres")?.let { it / 100.0 } ?: 0.0
                 GoodmilesFillUpSummary(
                     date = dateLabel,
                     odometerKm = km,
-                    litres = f.doubleVal("litres") ?: 0.0,
-                    totalCost = f.doubleVal("baht") ?: f.doubleVal("cost"),
+                    litres = litres,
+                    totalCost = f.doubleVal("costThb") ?: f.doubleVal("baht") ?: f.doubleVal("cost"),
                     fullTank = f.boolVal("full", true),
                 )
             }.sortedBy { it.odometerKm }
@@ -79,9 +96,9 @@ object GoodmilesBackupParser {
         val recordsByItem = mutableMapOf<Long, Pair<Int?, String?>>()
         root.arr("records").mapNotNull { it as? Map<String, Any?> }.forEach { r ->
             val itemId = r.longVal("itemId") ?: return@forEach
-            val km = r.intVal("odometerKm")
-            val day = r.longVal("day")
-            val date = r.str("date") ?: day?.let { runCatching { java.time.LocalDate.ofEpochDay(it).toString() }.getOrNull() }
+            val km = r.intVal("km") ?: r.intVal("odometerKm")
+            val day = r.longVal("epochDay") ?: r.longVal("day")
+            val date = r.str("date") ?: day?.let { runCatching { LocalDate.ofEpochDay(it).toString() }.getOrNull() }
             val prev = recordsByItem[itemId]
             if (prev == null || (km != null && (prev.first == null || km > prev.first!!))) {
                 recordsByItem[itemId] = km to date
@@ -91,6 +108,7 @@ object GoodmilesBackupParser {
         val services =
             root.arr("items").mapNotNull { it as? Map<String, Any?> }.mapNotNull { item ->
                 if ((item.longVal("carId") ?: carId) != carId) return@mapNotNull null
+                if (item.boolVal("hidden", false)) return@mapNotNull null
                 val id = item.longVal("id") ?: return@mapNotNull null
                 val everyKm = item.intVal("everyKm")
                 val everyMonths = item.intVal("everyMonths")
@@ -111,6 +129,24 @@ object GoodmilesBackupParser {
                 )
             }.sortedBy { it.kmLeft ?: Int.MAX_VALUE }
 
+        val papers =
+            root.arr("papers").mapNotNull { it as? Map<String, Any?> }.mapNotNull { p ->
+                if ((p.longVal("carId") ?: carId) != carId) return@mapNotNull null
+                val title = p.str("title") ?: return@mapNotNull null
+                val epoch = p.longVal("expiryEpochDay")
+                val expiry = epoch?.let { runCatching { LocalDate.ofEpochDay(it) }.getOrNull() }
+                val daysLeft = expiry?.let { ChronoUnit.DAYS.between(today, it) }
+                GoodmilesPaperSummary(
+                    title = title,
+                    kind = p.str("kind") ?: "Other",
+                    expiryDate = expiry?.toString(),
+                    daysLeft = daysLeft,
+                    soonDays = p.intVal("soonDays") ?: 30,
+                    reference = p.str("reference"),
+                    note = p.str("note"),
+                )
+            }.sortedBy { it.daysLeft ?: Long.MAX_VALUE }
+
         return GoodmilesVehicleSummary(
             name = name,
             odometerKm = odometerKm,
@@ -119,6 +155,7 @@ object GoodmilesBackupParser {
             estimatedRangeKm = estRange,
             fillUps = fillUps.reversed(),
             services = services,
+            papers = papers,
         )
     }
 

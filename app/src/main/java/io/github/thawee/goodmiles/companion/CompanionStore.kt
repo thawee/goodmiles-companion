@@ -52,4 +52,25 @@ class CompanionStore(context: Context) {
     fun saveGoodmilesBackup(json: String) = goodmilesBackupFile.writeText(json)
 
     fun loadGoodmilesBackup(): String? = goodmilesBackupFile.takeIf { it.exists() }?.readText()
+
+    fun saveParked(parked: ParkedRemote) {
+        val map =
+            buildMap<String, Any?> {
+                put("latitude", parked.latitude)
+                put("longitude", parked.longitude)
+                put("savedAtMs", parked.savedAtMs)
+                parked.label?.let { put("label", it) }
+            }
+        prefs.edit().putString("parked_pin", SimpleJson.encode(map)).apply()
+    }
+
+    fun loadParked(): ParkedRemote? {
+        val raw = prefs.getString("parked_pin", null) ?: return null
+        return runCatching {
+            val o = SimpleJson.parseObject(raw)
+            val lat = o.doubleVal("latitude") ?: return null
+            val lon = o.doubleVal("longitude") ?: return null
+            ParkedRemote(lat, lon, o.longVal("savedAtMs") ?: 0L, o.str("label"))
+        }.getOrNull()
+    }
 }
