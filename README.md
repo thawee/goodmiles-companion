@@ -10,6 +10,8 @@
 
 </div>
 
+[![Goodmiles Companion overview: 4 phone tabs for live Cabin monitoring, outside-the-van leveler, couch trip planning with Google Maps Share Sheet and GPX/KML sync, and offline OBD2/diesel DTC guide](infographic/goodmiles-companion-features.png)](TECHNICAL.md)
+
 ---
 
 ## What it does

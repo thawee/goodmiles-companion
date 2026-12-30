@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Goodmiles Companion — Phone App for the Goodmiles Campervan Suite</title>
+<style>
+:root{
+  --navy:#132a4f;
+  --blue:#2a5db0;
+  --ink:#10161d;
+  --soft:#4b5a6b;
+  --pale:#eaf0fb;
+  --dark:#0b1220;
+  --card:#141e33;
+  --line:#243454;
+  --ok:#22c55e;
+  --warn:#f59e0b;
+  --err:#ef4444;
+  --accent:#3b82f6;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:15px/1.42 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;width:1120px}
+section,header,footer{padding:22px 40px}
+section>*,header>*,footer>*{max-width:1040px;margin-inline:auto}
+h1{font-size:40px;line-height:1.08;margin:0 0 8px;font-weight:800;letter-spacing:-0.02em}
+h2{font-size:26px;line-height:1.15;margin:0 0 5px;font-weight:800;letter-spacing:-0.015em}
+p{margin:0}
+
+header{background:linear-gradient(135deg,var(--navy) 0%,var(--blue) 100%);color:#fff;padding-bottom:24px}
+.eyebrow{display:inline-block;font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;background:rgba(255,255,255,0.16);padding:4px 12px;border-radius:999px;margin-bottom:10px}
+.sub{font-size:17px;line-height:1.4;color:rgba(255,255,255,0.9);max-width:880px}
+.badges{display:flex;flex-wrap:nowrap;gap:8px;margin-top:14px}
+.badge{background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);padding:5px 11px;border-radius:8px;font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0}
+
+.band-dark{background:#0d1526;color:#eef3fb}
+.muted{color:#9eb0c9;font-size:15.5px;margin-bottom:14px}
+
+.phones{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.phone-wrap{display:flex;flex-direction:column;gap:9px}
+.phone{background:var(--dark);border:2px solid #2b3e63;border-radius:26px;padding:13px 12px 11px;box-shadow:0 16px 36px rgba(0,0,0,0.42);display:flex;flex-direction:column;height:500px}
+.notch{width:64px;height:6px;background:#243454;border-radius:99px;margin:0 auto 10px}
+.p-title{font-size:14px;font-weight:800;color:#eef3fb;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
+.p-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 10px;margin-bottom:8px}
+.p-eyebrow{font-size:9px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#8ea3c2;margin-bottom:5px}
+.p-row{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.p-big{font-size:16px;font-weight:800;color:#eef3fb}
+.p-small{font-size:11px;color:#9eb0c9}
+.p-ok{color:var(--ok)}
+.p-warn{color:var(--warn)}
+.p-btn{background:var(--accent);color:#fff;text-align:center;font-size:11px;font-weight:700;padding:7px 8px;border-radius:8px;margin-top:6px}
+.p-btn-sec{background:#1b2944;border:1px solid var(--line);color:#d7e3f5;text-align:center;font-size:11px;font-weight:600;padding:6px 8px;border-radius:8px;margin-top:5px}
+.p-nav{margin-top:auto;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;border-top:1px solid var(--line);padding-top:7px;text-align:center;font-size:9px;color:#7f94b4}
+.p-nav .act{color:#60a5fa;font-weight:800}
+.phone-cap b{display:block;font-size:16px;color:#eef3fb;margin-bottom:2px}
+.phone-cap span{font-size:13px;color:#9eb0c9;line-height:1.38;display:block}
+
+.band-pale{background:var(--pale)}
+.flow{display:grid;grid-template-columns:1fr 38px 1.15fr 38px 1fr;gap:10px;align-items:center;margin-top:16px}
+.node{background:#fff;border:1px solid #cdd8ec;border-radius:14px;padding:16px 18px}
+.node .tag{display:inline-block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:var(--blue);background:var(--pale);padding:3px 9px;border-radius:6px;margin-bottom:7px}
+.node b{display:block;font-size:18px;margin-bottom:5px}
+.node ul{margin:0;padding-left:18px;font-size:13.5px;color:var(--soft);line-height:1.5}
+.arrow{text-align:center;font-size:24px;font-weight:800;color:var(--blue)}
+
+.suite{background:linear-gradient(135deg,#0f766e 0%,#1d4ed8 100%);color:#fff}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:16px}
+.feat{background:rgba(255,255,255,0.13);border:1px solid rgba(255,255,255,0.22);border-radius:13px;padding:16px 18px}
+.feat b{display:block;font-size:17px;margin-bottom:4px}
+.feat p{font-size:14px;color:rgba(255,255,255,0.9);line-height:1.42}
+
+footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padding-block:16px}
+.foot-in{display:flex;justify-content:space-between;align-items:center}
+</style></head><body>
+
+<header>
+  <div>
+    <span class="eyebrow">Goodmiles Campervan Suite · Android 10+ Phone App · Zero Cloud · Zero Ads</span>
+    <h1>Goodmiles Companion</h1>
+    <p class="sub">Your campervan's pocket remote — monitor house power, fridge, weather &amp; PM2.5 from outside, level the van while placing blocks, plan trips on your couch, and look up OBD2 fault codes offline.</p>
+    <div class="badges">
+      <div class="badge">mDNS Van Wi-Fi Discovery</div>
+      <div class="badge">Live Power, Fridge &amp; Alerts</div>
+      <div class="badge">Outside-the-Van Leveler</div>
+      <div class="badge">Google Maps &amp; GPX/KML Sync</div>
+      <div class="badge">Offline OBD2 &amp; Diesel DTCs</div>
+    </div>
+  </div>
+</header>
+
+<section class="band-dark">
+  <div>
+    <h2>Four focused phone tabs built for real camp life</h2>
+    <p class="muted">Clean dark-mode mobile interface designed for checking the van in bed, under the awning, next to the tires, or at the workshop counter.</p>
+    <div class="phones">
+
+      <!-- Tab 1: Cabin -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="notch"></div>
+          <div class="p-title"><span>Goodmiles Companion</span><span class="dot"></span></div>
+          <div class="p-card">
+            <div class="p-eyebrow">Goodmiles OBD</div>
+            <div class="p-row">
+              <div><div class="p-big p-ok">Connected</div><div class="p-small">ELM327</div></div>
+              <div style="text-align:right"><div class="p-big">88 °C</div><div class="p-small">Coolant</div></div>
+            </div>
+          </div>
+          <div class="p-card">
+            <div class="p-eyebrow">Tonight · Doi Inthanon</div>
+            <div class="p-row">
+              <div><div class="p-big">12°</div><div class="p-small">Low</div></div>
+              <div><div class="p-big">Dry</div><div class="p-small">Rain</div></div>
+              <div><div class="p-big">06:44</div><div class="p-small">Sunrise</div></div>
+              <div><div class="p-big p-ok">16</div><div class="p-small">PM2.5</div></div>
+            </div>
+          </div>
+          <div class="p-card">
+            <div class="p-eyebrow">Camp Devices</div>
+            <div class="p-row" style="margin-bottom:6px">
+              <div><b style="font-size:12px">House Battery</b><div class="p-small">-42 W · ~72% at sunrise</div></div>
+              <div class="p-big">84%</div>
+            </div>
+            <div class="p-row">
+              <div><b style="font-size:12px">Fridge</b><div class="p-small">Set 4° · 12.7 V</div></div>
+              <div class="p-big">5°</div>
+            </div>
+          </div>
+          <div class="p-card">
+            <div class="p-eyebrow">Before Leaving</div>
+            <div class="p-small" style="color:#eef3fb">☑ Roof closed &nbsp; ☑ Gas off</div>
+            <div class="p-small">☐ Step in &nbsp; ☐ Power unplugged</div>
+          </div>
+          <div class="p-nav"><span class="act">Cabin</span><span>Leveler</span><span>Trip</span><span>Van</span></div>
+        </div>
+        <div class="phone-cap">
+          <b>1. Cabin Monitor + Alerts</b>
+          <span>Live OBD, Tonight weather + PM2.5, JK BMS &amp; fridge readings, checklist ticks, and warning push notifications.</span>
+        </div>
+      </div>
+
+      <!-- Tab 2: Leveler -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="notch"></div>
+          <div class="p-title"><span>Live Van Leveler</span><span class="dot"></span></div>
+          <div class="p-card" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center">
+            <div class="p-eyebrow" style="align-self:flex-start">Streamed from Head Unit</div>
+            <svg width="164" height="164" viewBox="-60 -60 120 120" style="margin:12px 0">
+              <circle r="52" fill="none" stroke="#31466d" stroke-width="2.5"/>
+              <circle r="14" fill="none" stroke="#31466d" stroke-width="1.8"/>
+              <line x1="-52" y1="0" x2="52" y2="0" stroke="#243454" stroke-width="1.5"/>
+              <line x1="0" y1="-52" x2="0" y2="52" stroke="#243454" stroke-width="1.5"/>
+              <circle cx="-5" cy="3" r="10" fill="#22c55e"/>
+            </svg>
+            <div class="p-row" style="width:100%;margin-top:10px;padding:0 6px">
+              <div style="text-align:center"><div class="p-big">0.4°</div><div class="p-small">Pitch</div></div>
+              <div style="text-align:center"><div class="p-big">-0.9°</div><div class="p-small">Roll</div></div>
+              <div style="text-align:center"><div class="p-big p-ok">Level</div><div class="p-small">Status</div></div>
+            </div>
+            <div class="p-small" style="margin-top:14px;text-align:center">Stand outside placing wheel blocks while watching live calibrated van tilt.</div>
+          </div>
+          <div class="p-nav"><span>Cabin</span><span class="act">Leveler</span><span>Trip</span><span>Van</span></div>
+        </div>
+        <div class="phone-cap">
+          <b>2. Outside-the-Van Leveler</b>
+          <span>Streams calibrated pitch &amp; roll at 2.5 Hz from the head unit — falls back to phone tilt sensor offline.</span>
+        </div>
+      </div>
+
+      <!-- Tab 3: Trip & Sync -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="notch"></div>
+          <div class="p-title"><span>Trip &amp; Sync</span><span class="dot"></span></div>
+          <div class="p-card">
+            <div class="p-eyebrow">Couch Planning Queue</div>
+            <div style="margin-bottom:6px"><b style="font-size:12px">Doi Ang Khang Camp</b><div class="p-small">maps.app.goo.gl/…</div></div>
+            <div style="margin-bottom:6px"><b style="font-size:12px">Chiang Dao My Maps</b><div class="p-small">google.com/maps/d/…</div></div>
+            <div class="p-btn">Push 2 items to Van</div>
+          </div>
+          <div class="p-card">
+            <div class="p-eyebrow">GPX / KML &amp; Backups</div>
+            <div class="p-btn">Upload GPX / KML to Van</div>
+            <div class="p-btn-sec">Refresh Camp backup on phone</div>
+            <div class="p-small p-ok" style="margin-top:6px">✓ Off-unit Camp backup saved</div>
+          </div>
+          <div class="p-card">
+            <div class="p-eyebrow">Google Maps Share Sheet</div>
+            <div class="p-small">Share any pin or link from Google Maps → <b>Send to Goodmiles Cabin</b> to queue offline at home.</div>
+          </div>
+          <div class="p-nav"><span>Cabin</span><span>Leveler</span><span class="act">Trip</span><span>Van</span></div>
+        </div>
+        <div class="phone-cap">
+          <b>3. Couch Trip Planning</b>
+          <span>Share pins from Google Maps, upload GPX/KML files, push in one tap, and mirror Camp backups safely off-unit.</span>
+        </div>
+      </div>
+
+      <!-- Tab 4: Van & DTC -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="notch"></div>
+          <div class="p-title"><span>Van &amp; DTC Guide</span><span class="p-small">Offline</span></div>
+          <div class="p-card">
+            <div class="p-eyebrow">Hyundai H-1 (Goodmiles Backup)</div>
+            <div class="p-row" style="margin-bottom:6px">
+              <div><div class="p-big">152,500</div><div class="p-small">km</div></div>
+              <div><div class="p-big">10.4</div><div class="p-small">km/L</div></div>
+              <div><div class="p-big">~480</div><div class="p-small">km left</div></div>
+            </div>
+            <div class="p-row"><span class="p-small">Engine oil</span><span class="p-small p-warn">880 km left</span></div>
+            <div class="p-row"><span class="p-small">Air filter</span><span class="p-small">2,680 km left</span></div>
+          </div>
+          <div class="p-card" style="flex:1">
+            <div class="p-eyebrow">Offline OBD2 &amp; Diesel DTCs</div>
+            <div style="background:#0b1220;border:1px solid #243454;border-radius:7px;padding:5px 8px;font-size:11px;color:#9eb0c9;margin-bottom:7px">🔍 Search: P0299, P1186, turbo…</div>
+            <div style="background:#1d2b47;border-radius:8px;padding:6px 8px;margin-bottom:6px">
+              <b style="font-size:11px;color:#60a5fa">P0299 · Turbo underboost</b>
+              <div class="p-small">Check intercooler/boost hoses; avoid steep climbs.</div>
+            </div>
+            <div style="background:#1d2b47;border-radius:8px;padding:6px 8px">
+              <b style="font-size:11px;color:#f59e0b">P1186 · Fuel pressure (CRDi)</b>
+              <div class="p-small">Check clogged diesel filter or supply leak.</div>
+            </div>
+          </div>
+          <div class="p-nav"><span>Cabin</span><span>Leveler</span><span>Trip</span><span class="act">Van</span></div>
+        </div>
+        <div class="phone-cap">
+          <b>4. Van Mirror &amp; Offline DTCs</b>
+          <span>View fuel economy, tank range &amp; service bars from Goodmiles backups plus offline OBD2/diesel fault help.</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<section class="band-pale">
+  <div>
+    <h2>How the 3-app suite connects — 100% locally on your van</h2>
+    <p class="muted" style="color:var(--soft)">No cloud account, no mobile signal required, and zero Bluetooth connection fights.</p>
+    <div class="flow">
+      <div class="node">
+        <span class="tag">Head Unit · OBD2</span>
+        <b>Goodmiles</b>
+        <ul>
+          <li>Owns ELM327 OBD2 adapter</li>
+          <li>Engine gauges, fuel range &amp; service DB</li>
+          <li>Shares live OBD + coolant via Android ContentProvider</li>
+        </ul>
+      </div>
+      <div class="arrow">⇄</div>
+      <div class="node">
+        <span class="tag">Head Unit · Launcher</span>
+        <b>Goodmiles Cabin</b>
+        <ul>
+          <li>Holds single BLE link to JK BMS &amp; fridge + BTHome sensors</li>
+          <li>Broadcasts <code>_goodmiles-cabin._tcp.</code> over local Wi-Fi</li>
+          <li>Serves mobile web UI &amp; JSON API while Phone Remote is open</li>
+        </ul>
+      </div>
+      <div class="arrow">⇄</div>
+      <div class="node">
+        <span class="tag">Android Phone</span>
+        <b>Goodmiles Companion</b>
+        <ul>
+          <li>Auto-discovers Cabin via mDNS (or QR URL)</li>
+          <li>Live monitor, phone alerts &amp; outside leveler</li>
+          <li>Pushes Google Maps pins, GPX/KML &amp; backups</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="suite">
+  <div>
+    <h2>Why pair Companion with Goodmiles Cabin?</h2>
+    <div class="grid3">
+      <div class="feat">
+        <b>Solves the 1-BLE-Client Limit</b>
+        <p>JK BMS and compressor fridges only allow one Bluetooth client at a time. Cabin holds BLE and relays live data over Wi-Fi so both screens stay live together.</p>
+      </div>
+      <div class="feat">
+        <b>Works Without Installing (Web Mode)</b>
+        <p>Friends or iPhone users can simply scan the Phone Remote QR code to open the built-in dark-mode mobile web dashboard straight in their browser.</p>
+      </div>
+      <div class="feat">
+        <b>Private &amp; Ephemeral by Design</b>
+        <p>The local server uses a fresh random 80-bit URL token every session and stops the instant you close Phone Remote on the head unit.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="foot-in">
+    <span>Goodmiles Companion v1.0.0 · Part of the Goodmiles Campervan Suite</span>
+    <span>github.com/thawee/goodmiles-companion</span>
+  </div>
+</footer>
+
+</body></html>
