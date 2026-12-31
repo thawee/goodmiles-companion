@@ -86,7 +86,7 @@ object GoodmilesBackupParser {
         val avgKmL = computeAverageKmPerLitre(fillUps)
         val lastFullKm = fillUps.lastOrNull { it.fullTank }?.odometerKm
         val estRange =
-            if (avgKmL != null && tankLitres != null && tankLitres > 0) {
+            if (avgKmL != null && tankLitres != null && tankLitres > 0 && fillUps.lastOrNull()?.fullTank == true) {
                 val drivenSinceFull = if (odometerKm != null && lastFullKm != null) (odometerKm - lastFullKm).coerceAtLeast(0) else 0
                 (avgKmL * tankLitres - drivenSinceFull).roundToInt().coerceAtLeast(0)
             } else {

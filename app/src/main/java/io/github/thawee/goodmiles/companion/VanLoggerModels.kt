@@ -52,11 +52,14 @@ data class PhoneVanLogbook(
     val fillUps: List<PhoneFillUpEntry> = emptyList(),
     val services: List<PhoneServiceEntry> = emptyList(),
     val expenses: List<TripExpenseEntry> = emptyList(),
+    val tripDistanceKm: Int? = null,
 ) {
     val pendingFillUps: List<PhoneFillUpEntry> get() = fillUps.filter { !it.syncedToVan }
     val pendingServices: List<PhoneServiceEntry> get() = services.filter { !it.syncedToVan }
     val pendingSyncCount: Int get() = pendingFillUps.size + pendingServices.size
     val totalExpensesThb: Int get() = expenses.sumOf { it.amountThb }
+
+    val costPerKm: Double? get() = tripDistanceKm?.takeIf { it > 0 }?.let { totalExpensesThb.toDouble() / it }
 
     fun expensesByCategory(): List<Pair<ExpenseCategory, Int>> =
         ExpenseCategory.entries
@@ -81,6 +84,7 @@ object VanLoggerCodec {
     fun encodeLogbook(log: PhoneVanLogbook): String =
         SimpleJson.encode(
             mapOf(
+                "tripDistanceKm" to log.tripDistanceKm,
                 "fillUps" to
                     log.fillUps.map { f ->
                         buildMap<String, Any?> {
@@ -172,16 +176,34 @@ object VanLoggerCodec {
                         amountThb = amount,
                     )
                 }
-            PhoneVanLogbook(fillUps = fillUps, services = services, expenses = expenses)
+            PhoneVanLogbook(fillUps, services, expenses, root.intVal("tripDistanceKm")?.takeIf { it > 0 })
         }.getOrDefault(PhoneVanLogbook())
+
+    // Apply a receipt only to unchanged entries in the submitted batch. A legacy success message
+    // is not a receipt, and the user can keep logging while the request is in flight.
+    fun applyReceipt(current: PhoneVanLogbook, sent: PhoneVanLogbook, message: String): PhoneVanLogbook? {
+        val reply = runCatching { SimpleJson.parseObject(message) }.getOrNull() ?: return null
+        if (reply["acceptedFills"] !is List<*> || reply["acceptedServices"] !is List<*>) return null
+        fun ids(key: String) = reply.arr(key).filterIsInstance<Long>().toSet()
+        val fillIds = ids("acceptedFills")
+        val serviceIds = ids("acceptedServices")
+        val fills = sent.pendingFillUps.filter { it.id in fillIds }.toSet()
+        val services = sent.pendingServices.filter { it.id in serviceIds }.toSet()
+        return current.copy(
+            fillUps = current.fillUps.map { if (it in fills) it.copy(syncedToVan = true) else it },
+            services = current.services.map { if (it in services) it.copy(syncedToVan = true) else it },
+        )
+    }
 
     /** Encodes unsynced phone fill-ups and service records for `POST /<token>/api/goodmiles-entries`. */
     fun encodePendingSyncPayload(log: PhoneVanLogbook): String =
         SimpleJson.encode(
             mapOf(
+                "receipts" to true,
                 "fillUps" to
                     log.pendingFillUps.map { f ->
                         buildMap<String, Any?> {
+                            put("id", f.id)
                             put("epochDay", f.epochDay)
                             put("km", f.odometerKm)
                             put("centilitres", (f.litres * 100.0).roundToInt().coerceAtLeast(1))
@@ -192,6 +214,7 @@ object VanLoggerCodec {
                 "services" to
                     log.pendingServices.map { s ->
                         buildMap<String, Any?> {
+                            put("id", s.id)
                             put("itemName", s.itemName)
                             put("epochDay", s.epochDay)
                             put("km", s.odometerKm)
@@ -256,11 +279,11 @@ object VanLoggerCodec {
 
         val lastFullKm = combinedFillUps.lastOrNull { it.fullTank }?.odometerKm
         val estRange =
-            if (avgKmL != null && tankLitres > 0) {
+            if (avgKmL != null && tankLitres > 0 && combinedFillUps.lastOrNull()?.fullTank == true) {
                 val driven = if (odometerKm != null && lastFullKm != null) (odometerKm - lastFullKm).coerceAtLeast(0) else 0
                 (avgKmL * tankLitres - driven).roundToInt().coerceAtLeast(0)
             } else {
-                imported?.estimatedRangeKm
+                null
             }
 
         val latestLocalServiceByName =

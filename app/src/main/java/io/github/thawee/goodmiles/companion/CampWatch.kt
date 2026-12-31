@@ -16,6 +16,12 @@ import kotlinx.coroutines.launch
 class CampWatch private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val notifier = AlertNotifier(context)
+    private val insights = CampInsightsStore(context)
+    private val _report = MutableStateFlow(insights.loadReport())
+    val report: StateFlow<OvernightReport?> = _report
+    private var screenEnabled = false
+    private var screenDevices = emptyList<SavedBleDevice>()
+    private var cabinReadings: List<DeviceRemote>? = null
     private val _night = MutableStateFlow<NightWatch?>(null)
     val night: StateFlow<NightWatch?> = _night
 
@@ -27,16 +33,29 @@ class CampWatch private constructor(context: Context) {
         }
 
     fun onCabinDevices(devices: List<DeviceRemote>) {
+        cabinReadings = devices
         if (_night.value == null) {
-            notifier.onDevicesUpdated(devices)
+            notifier.onDevicesUpdated(devices.filter(DeviceRemote::isFreshReading))
+            syncMonitor(screenEnabled, screenDevices, devices)
         } else {
-            // Cabin drops the headline of a reading that is too old. A grey tank never has one.
-            heard(devices.filter { it.headline != null || it.kind == BleCampKind.GREY_TANK.name })
+            heard(devices.filter(DeviceRemote::isFreshReading))
         }
     }
 
     fun syncFromScreen(enabled: Boolean, cabinWifiConnected: Boolean, devices: List<SavedBleDevice>) {
-        if (_night.value == null) monitor.syncState(enabled, cabinWifiConnected, devices)
+        screenEnabled = enabled
+        screenDevices = devices
+        if (!cabinWifiConnected) cabinReadings = null
+        if (_night.value == null) syncMonitor(enabled, devices, if (cabinWifiConnected) cabinReadings.orEmpty() else null)
+    }
+
+    fun syncNight(devices: List<SavedBleDevice>, cabin: List<DeviceRemote>?, restartScan: Boolean = false) {
+        if (restartScan) monitor.stopWatch()
+        syncMonitor(true, devices, cabin, pollGapMs = 60_000L)
+    }
+
+    private fun syncMonitor(enabled: Boolean, saved: List<SavedBleDevice>, cabin: List<DeviceRemote>?, pollGapMs: Long = 20_000L) {
+        monitor.syncState(enabled, cabinWifiConnected = false, devices = directRecoveryDevices(saved, cabin, enabled), pollGapMs = pollGapMs)
     }
 
     fun onScreenClosed() {
@@ -45,19 +64,34 @@ class CampWatch private constructor(context: Context) {
     }
 
     fun nightFollows(devices: List<SavedBleDevice>) {
+        if (_night.value == null) {
+            val previous = _report.value
+            if (previous == null || previous.endedAtMs != null) {
+                _report.value = OvernightReport(System.currentTimeMillis()).also(insights::saveReport)
+            }
+        }
         _night.value = (_night.value ?: NightWatch()).following(devices, now())
     }
 
     fun nightTick() = step { it.tick(now()) }
 
     fun endNight() {
+        if (_night.value != null) {
+            _report.value = _report.value?.copy(endedAtMs = System.currentTimeMillis())?.also(insights::saveReport)
+        }
         _night.value = null
         monitor.stopWatch()
     }
 
     fun testAlarm() = notifier.ring(NightAlarm("test", "This is how a night alarm sounds. Swipe it away to stop it.", urgent = true))
 
-    private fun heard(readings: List<DeviceRemote>) = readings.forEach { reading -> step { it.heard(reading, now()) } }
+    private fun heard(readings: List<DeviceRemote>) = readings.forEach { reading ->
+        step { it.heard(reading, now()) }
+        if (_night.value != null) {
+            val next = _report.value?.heard(reading, System.currentTimeMillis())
+            if (next != _report.value) _report.value = next?.also(insights::saveReport)
+        }
+    }
 
     private fun step(next: (NightWatch) -> NightStep) {
         val result = next(_night.value ?: return)

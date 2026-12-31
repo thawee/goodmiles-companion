@@ -110,7 +110,7 @@ fun TripForecastAndDieselCard(
                     }
                     Column {
                         Text(
-                            if (estimate.refuelStopsNeeded == 0) "1 tank" else "${estimate.refuelStopsNeeded} stop(s)",
+                            if (estimate.refuelStopsNeeded == 0) "1 full tank" else "${estimate.refuelStopsNeeded} stop(s)",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (estimate.refuelStopsNeeded > 0) NoteWarnAmber else NoteOkGreen,
@@ -320,6 +320,7 @@ fun CampsiteDiaryCard(
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
+    val history = remember(entries) { entries.groupBy { it.visitKey() } }
     val filtered = remember(entries, search) {
         val q = search.trim().lowercase()
         if (q.isEmpty()) {
@@ -380,7 +381,7 @@ fun CampsiteDiaryCard(
             }
             if (filtered.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                filtered.sortedByDescending { it.id }.forEach { entry ->
+                filtered.sortedWith(compareByDescending<CampsiteDiaryEntry> { it.date }.thenByDescending { it.id }).forEach { entry ->
                     Column(
                         modifier =
                             Modifier
@@ -394,6 +395,10 @@ fun CampsiteDiaryCard(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(entry.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                             Text("★".repeat(entry.rating) + "☆".repeat(5 - entry.rating), color = NoteWarnAmber, fontSize = 14.sp)
+                        }
+                        val visits = history.getValue(entry.visitKey())
+                        if (visits.size > 1) {
+                            Text("%d visits · %.1f/5 average".format(Locale.US, visits.size, visits.map { it.rating }.average()), fontSize = 12.sp)
                         }
                         val sub =
                             listOfNotNull(
@@ -427,7 +432,10 @@ fun CampsiteDiaryCard(
                                     },
                                 ) { Text("Maps", fontSize = 12.sp) }
                             }
-                            TextButton(onClick = { onEditEntry(entry) }) { Text("Edit", fontSize = 12.sp) }
+                            TextButton(onClick = {
+                                onEditEntry(entry.copy(id = System.currentTimeMillis(), date = LocalDate.now().toString(),
+                                    notes = "", linkedStopId = null))
+                            }) { Text("Revisit", fontSize = 12.sp) }
                             TextButton(onClick = { onDeleteEntry(entry.id) }) {
                                 Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                             }

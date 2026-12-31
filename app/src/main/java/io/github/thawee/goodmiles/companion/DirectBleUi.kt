@@ -62,6 +62,7 @@ fun DirectBleCampCard(
     onStopScan: () -> Unit,
     onSaveDevice: (SavedBleDevice) -> Unit,
     onDeleteDevice: (String) -> Unit,
+    cabinReadings: List<DeviceRemote> = emptyList(),
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var editingCandidate by remember { mutableStateOf<DiscoveredBleCandidate?>(null) }
@@ -69,8 +70,8 @@ fun DirectBleCampCard(
     val badge =
         when {
             night != null -> "WATCHING TONIGHT"
-            cabinConnected -> "YIELDED TO CABIN WI-FI"
-            bleWatchEnabled && hasBlePermissions && savedDevices.isNotEmpty() -> "DIRECT BLE LIVE"
+            cabinConnected -> "CABIN + BROADCAST RECOVERY"
+            bleWatchEnabled && hasBlePermissions && savedDevices.isNotEmpty() -> "PHONE BLUETOOTH WATCH"
             else -> "IGNITION-OFF READY"
         }
 
@@ -95,7 +96,7 @@ fun DirectBleCampCard(
                     badge,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (badge == "DIRECT BLE LIVE" || night != null) BleOkGreen else BleWarnAmber,
+                    color = if (badge == "PHONE BLUETOOTH WATCH" || night != null) BleOkGreen else BleWarnAmber,
                     modifier =
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -114,9 +115,9 @@ fun DirectBleCampCard(
                     Text("Direct Phone Bluetooth Watch", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text(
                         if (cabinConnected) {
-                            "Head unit is online — phone BLE yielded automatically so Cabin keeps the Bluetooth slot."
+                            "Cabin owns battery and fridge Bluetooth. The phone can recover missing broadcast sensors without taking those connections."
                         } else {
-                            "Reads your 24V JK BMS battery, fridge, and BTHome sensors directly when the head unit is powered off."
+                            "Phone Bluetooth takes over when Cabin is offline. Keep Bluetooth on and stay near the van."
                         },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -136,7 +137,7 @@ fun DirectBleCampCard(
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Watch tonight", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Sleep · Watch tonight", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(
                             night?.summary(SystemClock.elapsedRealtime())
                                 ?: "Keeps watching while the phone is locked. Rings if a device warns or sends nothing for 15 minutes. Keep the phone near the van and on its charger.",
@@ -158,10 +159,19 @@ fun DirectBleCampCard(
                 }
             }
 
-            if (savedDevices.isNotEmpty() && !cabinConnected) {
+            if (cabinConnected && savedDevices.any { !it.kind.broadcastsOnly && cabinReadings.none { r -> r.address.equals(it.address, true) && r.isFreshReading() } }) {
+                Text("Battery or fridge missing? Switch off Cabin after enabling Watch tonight. The phone will take over when Cabin goes offline.", fontSize = 12.sp, color = BleWarnAmber)
+            }
+
+            CampInsightsCard(night = night)
+
+            if (savedDevices.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 savedDevices.forEach { dev ->
-                    val reading = liveReadings[dev.address.uppercase()]
+                    val direct = liveReadings[dev.address.uppercase()]
+                    val remote = cabinReadings.find { it.address.equals(dev.address, true) }
+                    val reading = if (cabinConnected && remote?.isFreshReading() == true) remote else direct ?: remote
+                    val fresh = reading?.isFreshReading() == true
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -170,20 +180,21 @@ fun DirectBleCampCard(
                         Column(Modifier.weight(1f)) {
                             Text(dev.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Text(
-                                reading?.detail ?: "${dev.kind.label} · waiting for BLE packet…",
+                                if (fresh) reading.detail.orEmpty() else "${dev.kind.label} · no recent reading",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            (night?.devices?.get(dev.address.uppercase())?.problem ?: reading?.warning)?.let { warn ->
+                            (night?.devices?.get(dev.address.uppercase())?.problem ?: reading?.warning?.takeIf { fresh })?.let { warn ->
                                 Text(warn, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
                             }
+                            if (dev.kind == BleCampKind.WATER && fresh) WaterDaysText(reading.litresLeft)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                reading?.headline ?: "--",
+                                if (fresh) reading.headline ?: "--" else "Unknown",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (reading?.warning != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                color = if (!fresh) MaterialTheme.colorScheme.onSurfaceVariant else if (reading.warning != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                             )
                             TextButton(onClick = { onDeleteDevice(dev.address) }) {
                                 Text("×", color = MaterialTheme.colorScheme.onSurfaceVariant)

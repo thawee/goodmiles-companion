@@ -53,6 +53,7 @@ fun VanLoggerAndExpensesSection(
     onAddExpense: (TripExpenseEntry) -> Unit,
     onRemoveExpense: (Long) -> Unit,
     onClearExpenses: () -> Unit,
+    onTripDistanceChange: (Int?) -> Unit,
     onPushPendingToVan: () -> Unit,
 ) {
     // Mode: 0 = Pump Fill-Up, 1 = Workshop Service, 2 = Trip Expense
@@ -312,6 +313,18 @@ fun VanLoggerAndExpensesSection(
                         Text("Total Trip Spend", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("฿%,d".format(Locale.US, logbook.totalExpensesThb), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = LogOkGreen)
                     }
+                    OutlinedTextField(
+                        value = logbook.tripDistanceKm?.toString().orEmpty(),
+                        onValueChange = { raw ->
+                            if (raw.isEmpty() || raw.toIntOrNull() in 1..999999) onTripDistanceChange(raw.toIntOrNull())
+                        },
+                        label = { Text("Trip meter distance (km)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    logbook.costPerKm?.let { cost ->
+                        Text("฿%.2f/km · all expenses since last clear".format(Locale.US, cost), fontWeight = FontWeight.Bold)
+                    }
                     val breakdown = logbook.expensesByCategory()
                     if (breakdown.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
@@ -403,6 +416,8 @@ fun VanLoggerAndExpensesSection(
             }
 
             if (logbook.pendingSyncCount > 0) {
+                logbook.pendingFillUps.forEach { Text("Queued · ${it.date} · ${it.odometerKm} km · ${it.litres} L", fontSize = 12.sp) }
+                logbook.pendingServices.forEach { Text("Queued · ${it.date} · ${it.odometerKm} km · ${it.itemName}", fontSize = 12.sp) }
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onPushPendingToVan,
@@ -413,7 +428,7 @@ fun VanLoggerAndExpensesSection(
                         when {
                             pushingEntries -> "Pushing to Goodmiles on Van…"
                             connected -> "Push ${logbook.pendingSyncCount} Queued Record(s) to Van Now"
-                            else -> "${logbook.pendingSyncCount} Record(s) Queued — Auto-pushes on Van Wi-Fi"
+                            else -> "${logbook.pendingSyncCount} Record(s) Queued — Connect to Cabin to sync"
                         },
                     )
                 }

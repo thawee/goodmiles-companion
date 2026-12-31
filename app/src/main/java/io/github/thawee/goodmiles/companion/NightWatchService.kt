@@ -72,19 +72,17 @@ class NightWatchService : Service() {
             watch.nightFollows(saved)
             val cabin = withContext(Dispatchers.IO) { cabinStatus() }
             val now = SystemClock.elapsedRealtime()
-            if (cabin != null) {
-                // Cabin needs the battery's and fridge's only Bluetooth connection.
-                watch.monitor.stopWatch()
-                scanStartedAt = null
-                watch.onCabinDevices(cabin.devices)
-            } else if (scanStartedAt == null || saved != devices || now - scanStartedAt >= SCAN_RESTART_MS) {
-                watch.monitor.syncState(enabled = true, cabinWifiConnected = false, devices = saved, pollGapMs = POLL_GAP_MS)
+            if (cabin != null) watch.onCabinDevices(cabin.devices)
+            val restart = scanStartedAt == null || saved != devices || now - scanStartedAt >= SCAN_RESTART_MS
+            watch.syncNight(saved, cabin?.devices, restartScan = restart)
+            if (restart) {
                 scanStartedAt = now
             }
             devices = saved
             watch.nightTick()
             val summary = watch.night.value?.summary(now).orEmpty()
-            val text = if (cabin == null && !watch.monitor.bluetoothOn()) "Bluetooth is off · $summary" else summary
+            val source = if (cabin == null) "Phone Bluetooth" else "Cabin · phone recovers missing broadcasts"
+            val text = if (cabin == null && !watch.monitor.bluetoothOn()) "Bluetooth is off · $summary" else "$source · $summary"
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
             delay(CYCLE_MS)
         }
@@ -128,7 +126,6 @@ class NightWatchService : Service() {
         private const val NOTIFICATION_ID = 7001
         private const val ACTION_STOP = "io.github.thawee.goodmiles.companion.STOP_NIGHT_WATCH"
         private const val CYCLE_MS = 60_000L
-        private const val POLL_GAP_MS = 60_000L
 
         /** Android moves a scan that runs for 10 minutes or more to the background, where it hears almost nothing. */
         private const val SCAN_RESTART_MS = 5 * 60_000L

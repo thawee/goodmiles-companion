@@ -90,6 +90,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -272,8 +274,13 @@ private fun CompanionApp(
         var changed = false
         for (dev in incoming) {
             val key = dev.address.uppercase()
-            if (key !in existingByAddr) {
+            val old = existingByAddr[key]
+            // Older Cabin releases labelled broadcast shunts as single-link JK batteries.
+            if (old == null) {
                 existingByAddr[key] = dev
+                changed = true
+            } else if (old.kind == BleCampKind.BATTERY && dev.kind == BleCampKind.METERED_BATTERY) {
+                existingByAddr[key] = old.copy(kind = dev.kind)
                 changed = true
             }
         }
@@ -291,18 +298,20 @@ private fun CompanionApp(
         }
         pushingVanEntries = true
         scope.launch {
-            val payload = VanLoggerCodec.encodePendingSyncPayload(vanLogbook)
+            val sent = vanLogbook
+            val payload = VanLoggerCodec.encodePendingSyncPayload(sent)
             val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.pushGoodmilesEntries(urlInput, payload) }.getOrNull() }
             pushingVanEntries = false
             if (res?.ok == true) {
-                val marked =
-                    vanLogbook.copy(
-                        fillUps = vanLogbook.fillUps.map { it.copy(syncedToVan = true) },
-                        services = vanLogbook.services.map { it.copy(syncedToVan = true) },
-                    )
-                vanLogbook = marked
-                store.saveVanLogbook(marked)
-                toast(res.message)
+                val marked = VanLoggerCodec.applyReceipt(vanLogbook, sent, res.message)
+                if (marked == null) {
+                    toast("No item confirmation. Update Goodmiles and retry. Records remain queued.")
+                } else {
+                    val confirmed = vanLogbook.pendingSyncCount - marked.pendingSyncCount
+                    vanLogbook = marked
+                    store.saveVanLogbook(marked)
+                    toast("$confirmed confirmed · ${marked.pendingSyncCount} still queued")
+                }
             } else {
                 toast(res?.message ?: "Could not push records — update Goodmiles & Cabin on the head unit")
             }
@@ -443,6 +452,14 @@ private fun CompanionApp(
         }
     }
 
+    // Serialize writes so a slow older request cannot replace a newer plan on Cabin.
+    val tripWrites = remember { Mutex() }
+    suspend fun pushCurrentPlan(sent: TripPlanModel, target: String): RemoteResult? =
+        tripWrites.withLock {
+            if (sent != tripPlan || target != urlInput) return@withLock null
+            withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.pushTripPlan(target, sent) }.getOrNull() }
+        }
+
     fun updateTripPlan(
         next: TripPlanModel,
         pushIfConnected: Boolean = true,
@@ -450,9 +467,13 @@ private fun CompanionApp(
     ) {
         tripPlan = next
         store.saveTripPlan(next)
+        tripDirty = true
+        store.tripPlanDirty = true
         if (pushIfConnected && connected && urlInput.isNotBlank()) {
+            val target = urlInput
             scope.launch {
-                val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.pushTripPlan(urlInput, next) }.getOrNull() }
+                val res = pushCurrentPlan(next, target)
+                if (tripPlan != next || target != urlInput) return@launch
                 val dirty = res?.ok != true
                 tripDirty = dirty
                 store.tripPlanDirty = dirty
@@ -461,8 +482,6 @@ private fun CompanionApp(
                 }
             }
         } else {
-            tripDirty = true
-            store.tripPlanDirty = true
             if (feedback != null) toast(feedback)
         }
     }
@@ -534,16 +553,15 @@ private fun CompanionApp(
         }
     }
 
-    val deviceWarnings =
-        if (connected) {
-            status?.devices?.count { it.warning != null } ?: 0
-        } else {
-            liveBleReadings.values.count { it.warning != null }
-        }
-    val activeWarningsCount =
-        deviceWarnings +
-            (if (status?.goodmiles?.dtcCodes?.isNotEmpty() == true) 1 else 0) +
-            (if (status?.goodmiles?.breakDue == true) 1 else 0)
+    val cabinDevices = if (connected) status?.devices.orEmpty() else emptyList()
+    val deviceWarnings = (cabinDevices + liveBleReadings.values)
+        .filter(DeviceRemote::isFreshReading)
+        .distinctBy { it.address.uppercase() }
+        .count { it.warning != null }
+    val liveVehicle = status?.goodmiles?.takeIf { connected }
+    val activeWarningsCount = deviceWarnings +
+        (if (!liveVehicle?.dtcCodes.isNullOrEmpty()) 1 else 0) +
+        (if (liveVehicle?.breakDue == true) 1 else 0)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -606,9 +624,14 @@ private fun CompanionApp(
                     Text("Goodmiles Companion", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                     val sub =
                         when {
-                            connected -> "Live Wi-Fi · ${CompanionHelpers.shortHostLabel(urlInput)}"
+                            connected -> listOfNotNull(
+                                status?.mode?.let { "Cabin " + it.lowercase().replaceFirstChar(Char::uppercase) },
+                                if (night != null) "Phone watch on" else "Live Wi-Fi",
+                                CompanionHelpers.shortHostLabel(urlInput),
+                            ).joinToString(" · ")
+                            night != null -> "Sleep · Phone watch on · Cabin offline"
                             bleWatchEnabled && hasBlePermissions && savedBleDevices.isNotEmpty() ->
-                                "Direct BLE Camp Watch (${savedBleDevices.size} device(s)) · Head Unit Off"
+                                "Direct BLE Camp Watch (${savedBleDevices.size} device(s)) · Cabin offline"
                             status != null -> "Offline · Cached ${CompanionHelpers.relativeTimeLabel(status!!.timestampMs)}"
                             else -> "Standalone Camper Pocket App · Zero Cloud"
                         }
@@ -725,6 +748,7 @@ private fun CompanionApp(
                         },
                         bleSection = {
                             DirectBleCampCard(
+                                cabinReadings = if (connected) status?.devices.orEmpty() else emptyList(),
                                 cabinConnected = connected,
                                 bleWatchEnabled = bleWatchEnabled,
                                 hasBlePermissions = hasBlePermissions,
@@ -779,8 +803,11 @@ private fun CompanionApp(
                         tripDirty = tripDirty,
                         onUpdateTripPlan = { next, msg -> updateTripPlan(next, pushIfConnected = true, feedback = msg) },
                         onPushTripPlan = {
+                            val sent = tripPlan
+                            val target = urlInput
                             scope.launch {
-                                val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.pushTripPlan(urlInput, tripPlan) }.getOrNull() }
+                                val res = pushCurrentPlan(sent, target)
+                                if (tripPlan != sent || target != urlInput) return@launch
                                 if (res?.ok == true) {
                                     tripDirty = false
                                     store.tripPlanDirty = false
@@ -792,7 +819,10 @@ private fun CompanionApp(
                         },
                         onPullTripPlan = {
                             scope.launch {
-                                val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchTripPlan(urlInput) }.getOrNull() }
+                                val before = tripPlan
+                                val target = urlInput
+                                val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchTripPlan(target) }.getOrNull() }
+                                if (before != tripPlan || target != urlInput) return@launch
                                 if (fetched != null && fetched.stops.isNotEmpty()) {
                                     tripPlan = fetched
                                     tripDirty = false
@@ -869,13 +899,15 @@ private fun CompanionApp(
                             }
                         },
                         onRateVisitedStop = { stop ->
-                            val existing = campsiteDiary.firstOrNull { it.linkedStopId == stop.id || it.name.equals(stop.name, ignoreCase = true) }
+                            val visitDate = java.time.Instant.ofEpochMilli(stop.visitedAtMs ?: System.currentTimeMillis())
+                                .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+                            val existing = campsiteDiary.firstOrNull { it.linkedStopId == stop.id && it.date == visitDate }
                             editingDiaryEntry =
                                 existing
                                     ?: CampsiteDiaryEntry(
                                         id = System.currentTimeMillis(),
                                         name = stop.name,
-                                        date = java.time.LocalDate.now().toString(),
+                                        date = visitDate,
                                         rating = 5,
                                         latitude = stop.latitude,
                                         longitude = stop.longitude,
@@ -883,6 +915,10 @@ private fun CompanionApp(
                                     )
                         },
                         forecastSection = {
+                            TripPreparationCard(
+                                tripPlan, status?.parked ?: lastParked, effectiveVehicleSummary,
+                                if (connected) status?.goodmiles else null, packingChecklist, tripDirty, dieselPriceThb,
+                            )
                             TripForecastAndDieselCard(
                                 tripPlan = tripPlan,
                                 parkedPin = status?.parked ?: lastParked,
@@ -1028,8 +1064,12 @@ private fun CompanionApp(
                                     vanLogbook = vanLogbook.copy(expenses = vanLogbook.expenses.filterNot { it.id == id })
                                     store.saveVanLogbook(vanLogbook)
                                 },
+                                onTripDistanceChange = { km ->
+                                    vanLogbook = vanLogbook.copy(tripDistanceKm = km)
+                                    store.saveVanLogbook(vanLogbook)
+                                },
                                 onClearExpenses = {
-                                    vanLogbook = vanLogbook.copy(expenses = emptyList())
+                                    vanLogbook = vanLogbook.copy(expenses = emptyList(), tripDistanceKm = null)
                                     store.saveVanLogbook(vanLogbook)
                                     toast("Cleared trip expenses")
                                 },
@@ -1298,7 +1338,7 @@ private fun CabinTab(
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     gm.boostKpa?.let { MetricBox("Boost", "$it kPa") }
-                    gm.rangeKm?.let { MetricBox("Est. range", "~%,d km".format(it)) }
+                    gm.rangeKm?.let { MetricBox("At logged km", "~%,d km".format(it)) }
                     gm.atfC?.let { MetricBox("ATF", "$it °C") }
                 }
             }
@@ -1436,7 +1476,10 @@ private fun CabinTab(
 
     if (status != null && status.devices.isNotEmpty()) {
         SectionCard("Camp Devices", badge = if (connected) "LIVE" else "CACHED") {
-            status.devices.forEach { dev ->
+            status.devices.forEach { reading ->
+                val dev = if (reading.isFreshReading()) reading else reading.copy(
+                    detail = "No recent reading", headline = null, warning = null, sunriseChargePercent = null,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2099,7 +2142,7 @@ private fun VanDtcTab(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 summary.odometerKm?.let { MetricBox("Odometer", "%,d km".format(it)) }
                 summary.avgKmPerLitre?.let { MetricBox("Economy", "${"%.1f".format(it)} km/L") }
-                summary.estimatedRangeKm?.let { MetricBox("Est. range", "~%,d km".format(it)) }
+                summary.estimatedRangeKm?.let { MetricBox("At logged km · ${summary.tankLitres} L", "~%,d km".format(it)) }
             }
             if (summary.services.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))

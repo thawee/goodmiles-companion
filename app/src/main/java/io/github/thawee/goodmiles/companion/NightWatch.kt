@@ -25,6 +25,7 @@ data class NightWatch(val devices: Map<String, NightDevice> = emptyMap()) {
         )
 
     fun heard(reading: DeviceRemote, nowMs: Long): NightStep {
+        if (!reading.isFreshReading()) return NightStep(this, emptyList())
         val address = reading.address.uppercase()
         val device = devices[address] ?: return NightStep(this, emptyList())
         // "Low battery (19%)" and "Low battery (18%)" are the same problem.

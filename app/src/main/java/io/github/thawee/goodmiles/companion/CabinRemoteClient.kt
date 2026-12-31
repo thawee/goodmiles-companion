@@ -16,6 +16,7 @@ data class CabinStatus(
     val spotsCount: Int = 0,
     val parked: ParkedRemote? = null,
     val trip: TripPlanModel? = null,
+    val mode: String? = null,
 )
 
 data class GoodmilesRemote(
@@ -67,6 +68,8 @@ data class DeviceRemote(
     val detail: String? = null,
     val warning: String? = null,
     val sunriseChargePercent: Int? = null,
+    val fresh: Boolean? = null,
+    val litresLeft: Double? = null,
 )
 
 data class ChecklistRemote(
@@ -238,6 +241,8 @@ object CabinRemoteClient {
                 detail = d.str("detail"),
                 warning = d.str("warning"),
                 sunriseChargePercent = d.intVal("sunriseChargePercent"),
+                fresh = d["fresh"] as? Boolean,
+                litresLeft = d.doubleVal("litresLeft"),
             )
         }
         @Suppress("UNCHECKED_CAST")
@@ -246,6 +251,7 @@ object CabinRemoteClient {
         }
         val trip = obj.obj("trip")?.let(TripPlanCodec::fromMap)?.takeIf { it.stops.isNotEmpty() }
         return CabinStatus(
+            mode = obj.str("mode")?.takeIf { it in setOf("DRIVE", "CAMP", "SLEEP") },
             app = obj.str("app") ?: "Goodmiles Cabin",
             version = obj.str("version") ?: "",
             timestampMs = obj.longVal("timestampMs") ?: 0L,

@@ -64,7 +64,8 @@ object TripForecaster {
         vehicle: GoodmilesVehicleSummary?,
         dieselPriceThb: Double = 33.0,
     ): RouteDieselEstimate? {
-        val activeStops = plan.stops.filter { !it.skipped && it.hasCoordinates }
+        val activeStops = plan.stops.filterNot { it.skipped }
+        if (activeStops.any { !it.hasCoordinates }) return null
         val points =
             buildList {
                 if (startPin != null && plan.visitedStops.isEmpty()) {

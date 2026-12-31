@@ -56,4 +56,21 @@ class NightWatchTest {
         assertTrue(renamed.heard(reading(battery, "Low battery (19%)"), 6 * minute).alarms.isEmpty())
         assertTrue(renamed.heard(reading(sensor, "Too cold"), 6 * minute).alarms.isEmpty())
     }
+
+    @Test
+    fun pollingCachedReadingsDoesNotResetSilenceOrRingTheirWarnings() {
+        val cached = reading(battery, "Low battery (1%)").copy(fresh = false)
+        val step = start.heard(cached, 14 * minute)
+        assertTrue(step.alarms.isEmpty())
+        assertEquals(2, step.watch.tick(15 * minute).alarms.size)
+    }
+
+    @Test
+    fun unknownGreyTankCannotKeepTheWatchHealthy() {
+        val grey = SavedBleDevice("AA:BB:CC:DD:EE:03", "Grey", BleCampKind.GREY_TANK)
+        val initial = NightWatch().following(listOf(grey), 0)
+        val unknown = reading(grey).copy(headline = "OK")
+        assertEquals(1, initial.heard(unknown, 14 * minute).watch.tick(15 * minute).alarms.size)
+        assertTrue(initial.heard(unknown.copy(fresh = true), 14 * minute).watch.tick(15 * minute).alarms.isEmpty())
+    }
 }

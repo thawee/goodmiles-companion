@@ -18,6 +18,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,11 +29,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -116,6 +119,14 @@ object DirectBleProtocols {
     )
 
     sealed interface DecodedBthome {
+        val kind: BleCampKind
+            get() = when (this) {
+                is TempHumidity -> BleCampKind.SENSOR
+                is FreshWater -> BleCampKind.WATER
+                is GreyWater -> BleCampKind.GREY_TANK
+                is ShuntBattery -> BleCampKind.METERED_BATTERY
+            }
+
         data class TempHumidity(val tempC: Double, val humidityPct: Int?, val batteryPct: Int?) : DecodedBthome
         data class ShuntBattery(val chargePct: Int?, val voltageV: Double, val powerWatts: Int) : DecodedBthome
         data class FreshWater(val litres: Double, val sensorProblem: Boolean) : DecodedBthome
@@ -289,6 +300,7 @@ object DirectBleProtocols {
             headline = "${battery.chargePercent}%",
             detail = detail,
             warning = warning,
+            fresh = true,
         )
     }
 
@@ -316,6 +328,7 @@ object DirectBleProtocols {
             headline = if (fridge.on) "${fridge.currentC.roundToInt()}°C" else "Off · ${fridge.currentC.roundToInt()}°C",
             detail = detail,
             warning = warning,
+            fresh = true,
         )
     }
 
@@ -327,6 +340,7 @@ object DirectBleProtocols {
                     name = device.name,
                     kind = device.kind.name,
                     headline = String.format(Locale.US, "%.1f°C", bthome.tempC),
+                    fresh = true,
                     detail =
                         listOfNotNull(
                             bthome.humidityPct?.let { "$it% RH" },
@@ -348,6 +362,7 @@ object DirectBleProtocols {
                     headline = bthome.chargePct?.let { "$it%" } ?: String.format(Locale.US, "%.2fV", bthome.voltageV),
                     detail = "$power · ${String.format(Locale.US, "%.2f V", bthome.voltageV)}",
                     warning = warn,
+                    fresh = true,
                 )
             }
             is DecodedBthome.FreshWater -> {
@@ -364,7 +379,9 @@ object DirectBleProtocols {
                     kind = device.kind.name,
                     headline = "$pct%",
                     detail = "${bthome.litres.roundToInt()} of ${device.litres} L",
+                    litresLeft = bthome.litres.takeUnless { bthome.sensorProblem },
                     warning = warn,
+                    fresh = true,
                 )
             }
             is DecodedBthome.GreyWater ->
@@ -375,6 +392,7 @@ object DirectBleProtocols {
                     headline = if (bthome.nearlyFull) "Full" else "OK",
                     detail = if (bthome.nearlyFull) "Empty grey tank soon" else "Below 75% mark",
                     warning = if (bthome.nearlyFull) "Grey tank nearly full" else null,
+                    fresh = true,
                 )
         }
 
@@ -427,6 +445,9 @@ class DirectBleMonitor(
     val scanningForNew: StateFlow<Boolean> = _scanningForNew.asStateFlow()
 
     private var watchJob: Job? = null
+    private var expiryJob: Job? = null
+    private var activeWatch: Pair<List<SavedBleDevice>, Long>? = null
+    private val heardAt = ConcurrentHashMap<String, Long>()
     private var discoveryJob: Job? = null
     private var passiveCallback: ScanCallback? = null
 
@@ -458,6 +479,7 @@ class DirectBleMonitor(
             stopWatch()
             return
         }
+        if (activeWatch == (devices to pollGapMs) && bluetoothOn()) return
         startWatch(devices, pollGapMs)
     }
 
@@ -465,6 +487,20 @@ class DirectBleMonitor(
     private fun startWatch(devices: List<SavedBleDevice>, pollGapMs: Long) {
         stopWatch()
         val btAdapter = adapter() ?: return
+        activeWatch = devices.toList() to pollGapMs
+        if (expiryJob == null) expiryJob = scope.launch {
+            while (isActive) {
+                delay(60_000L)
+                val now = SystemClock.elapsedRealtime()
+                _liveReadings.update { readings ->
+                    readings.mapValues { (address, reading) ->
+                        if (now - (heardAt[address] ?: 0L) >= NightWatch.SILENT_MS) {
+                            reading.copy(fresh = false, headline = null, warning = null, detail = "No recent reading", litresLeft = null)
+                        } else reading
+                    }
+                }
+            }
+        }
         val byAddress = devices.associateBy { it.address.uppercase() }
 
         // 1. Passive BTHome v2 broadcast listener for sensors, water tanks, and 12V shunt
@@ -474,11 +510,12 @@ class DirectBleMonitor(
                 val cb =
                     object : ScanCallback() {
                         override fun onScanResult(callbackType: Int, result: ScanResult) {
+                            if (passiveCallback !== this) return
                             val addr = result.device?.address?.uppercase() ?: return
                             val saved = byAddress[addr] ?: return
                             val payload = result.scanRecord?.getServiceData(ParcelUuid(DirectBleProtocols.BTHOME_UUID)) ?: return
                             val decoded = DirectBleProtocols.decodeBthome(payload) ?: return
-                            publishReading(DirectBleProtocols.toDeviceRemote(saved, decoded))
+                            if (decoded.kind == saved.kind) publishReading(DirectBleProtocols.toDeviceRemote(saved, decoded))
                         }
                     }
                 // Android stops a scan without filters while the screen is off.
@@ -505,7 +542,7 @@ class DirectBleMonitor(
                             for (dev in gattDevices) {
                                 if (!isActive) break
                                 val reading = pollGattOnce(activeAdapter, dev)
-                                if (reading != null) publishReading(reading)
+                                if (isActive && reading != null) publishReading(reading)
                                 delay(1_500L)
                             }
                         }
@@ -517,6 +554,11 @@ class DirectBleMonitor(
 
     @SuppressLint("MissingPermission")
     fun stopWatch() {
+        activeWatch = null
+        expiryJob?.cancel()
+        expiryJob = null
+        _liveReadings.value = emptyMap()
+        heardAt.clear()
         watchJob?.cancel()
         watchJob = null
         val cb = passiveCallback
@@ -546,10 +588,7 @@ class DirectBleMonitor(
                     val bthome = bthomeBytes?.let(DirectBleProtocols::decodeBthome)
                     val kind =
                         when {
-                            bthome is DirectBleProtocols.DecodedBthome.TempHumidity -> BleCampKind.SENSOR
-                            bthome is DirectBleProtocols.DecodedBthome.FreshWater -> BleCampKind.WATER
-                            bthome is DirectBleProtocols.DecodedBthome.GreyWater -> BleCampKind.GREY_TANK
-                            bthome is DirectBleProtocols.DecodedBthome.ShuntBattery -> BleCampKind.METERED_BATTERY
+                            bthome != null -> bthome.kind
                             DirectBleProtocols.FRIDGE_SERVICE_UUID in uuids ||
                                 name.startsWith("WT-", ignoreCase = true) ||
                                 name.contains("Alpicool", ignoreCase = true) -> BleCampKind.FRIDGE
@@ -598,9 +637,10 @@ class DirectBleMonitor(
     }
 
     private fun publishReading(remote: DeviceRemote) {
-        val next = _liveReadings.value.toMutableMap().apply { put(remote.address.uppercase(), remote) }
-        _liveReadings.value = next
-        onReading(remote, next.values.toList())
+        val address = remote.address.uppercase()
+        heardAt[address] = SystemClock.elapsedRealtime()
+        _liveReadings.update { it + (address to remote.copy(fresh = true)) }
+        onReading(remote.copy(fresh = true), _liveReadings.value.values.toList())
     }
 
     @SuppressLint("MissingPermission")
