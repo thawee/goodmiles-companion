@@ -20,6 +20,10 @@ Goodmiles Cabin's **Phone remote** dialog (`CampRemoteServer`) advertises `_good
 
 While Cabin Wi-Fi is connected, the head unit owns the single active Bluetooth connection to JK BMS batteries and BLE `1234` compressor fridges and relays telemetry over Wi-Fi. When the head unit powers off with the ignition, Companion's **Direct BLE Monitor** (`DirectBleMonitor.kt`) passively listens to BTHome v2 (`0xFCD2`) sensors/tanks/12V shunts and sequentially polls JK BMS (`0xFFE0`) and BLE `1234` fridges, yielding automatically when Cabin Wi-Fi reconnects.
 
+### Watch tonight
+
+`NightWatchService` is a foreground service (`connectedDevice`, plus `location` before Android 12) that runs until the user stops it. Every minute it looks for Cabin on Wi-Fi: if Cabin answers, it uses Cabin's readings and leaves Bluetooth alone; otherwise it scans and polls directly. Scans use filters because Android stops unfiltered ones while the screen is off, and restart every 5 minutes because Android sidelines long ones. `NightWatch.kt` holds the alarm rules: each problem rings once, the same problem stays quiet for 30 minutes if it comes and goes, and 15 minutes without a reading counts as a problem. The service resumes after Android restarts it, but after a phone reboot it resumes only when the app is opened.
+
 ## Build & test
 
 ```sh

@@ -1,5 +1,9 @@
 package io.github.thawee.goodmiles.companion
 
+import android.content.Intent
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +53,9 @@ fun DirectBleCampCard(
     liveReadings: Map<String, DeviceRemote>,
     discoveredCandidates: List<DiscoveredBleCandidate>,
     scanning: Boolean,
+    night: NightWatch?,
+    onToggleNight: (Boolean) -> Unit,
+    onTestAlarm: () -> Unit,
     onToggleWatch: (Boolean) -> Unit,
     onRequestPermissions: () -> Unit,
     onStartScan: () -> Unit,
@@ -60,6 +68,7 @@ fun DirectBleCampCard(
 
     val badge =
         when {
+            night != null -> "WATCHING TONIGHT"
             cabinConnected -> "YIELDED TO CABIN WI-FI"
             bleWatchEnabled && hasBlePermissions && savedDevices.isNotEmpty() -> "DIRECT BLE LIVE"
             else -> "IGNITION-OFF READY"
@@ -86,7 +95,7 @@ fun DirectBleCampCard(
                     badge,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (badge == "DIRECT BLE LIVE") BleOkGreen else BleWarnAmber,
+                    color = if (badge == "DIRECT BLE LIVE" || night != null) BleOkGreen else BleWarnAmber,
                     modifier =
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -123,6 +132,32 @@ fun DirectBleCampCard(
                 }
             }
 
+            if (savedDevices.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Watch tonight", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            night?.summary(SystemClock.elapsedRealtime())
+                                ?: "Keeps watching while the phone is locked. Rings if a device warns or sends nothing for 15 minutes. Keep the phone near the van and on its charger.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = night != null, onCheckedChange = onToggleNight)
+                }
+                val context = LocalContext.current
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onTestAlarm) { Text("Test alarm") }
+                    val unrestricted = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+                    if (!unrestricted) {
+                        TextButton(
+                            onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
+                        ) { Text("Allow all-night battery use") }
+                    }
+                }
+            }
+
             if (savedDevices.isNotEmpty() && !cabinConnected) {
                 Spacer(Modifier.height(10.dp))
                 savedDevices.forEach { dev ->
@@ -139,7 +174,7 @@ fun DirectBleCampCard(
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            reading?.warning?.let { warn ->
+                            (night?.devices?.get(dev.address.uppercase())?.problem ?: reading?.warning)?.let { warn ->
                                 Text(warn, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
                             }
                         }

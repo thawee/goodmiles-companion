@@ -19,6 +19,10 @@ class CompanionStore(context: Context) {
         get() = prefs.getBoolean("ble_watch_enabled", true)
         set(value) = prefs.edit().putBoolean("ble_watch_enabled", value).apply()
 
+    var nightWatchOn: Boolean
+        get() = prefs.getBoolean("night_watch_on", false)
+        set(value) = prefs.edit().putBoolean("night_watch_on", value).apply()
+
     var dieselPriceThb: Double
         get() = prefs.getFloat("diesel_price_thb", 33.0f).toDouble()
         set(value) = prefs.edit().putFloat("diesel_price_thb", value.toFloat()).apply()

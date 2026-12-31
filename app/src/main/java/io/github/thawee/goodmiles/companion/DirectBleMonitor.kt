@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -413,7 +414,7 @@ object DirectBleProtocols {
  */
 class DirectBleMonitor(
     private val context: Context,
-    private val onAlertCheck: (List<DeviceRemote>) -> Unit,
+    private val onReading: (fresh: DeviceRemote, all: List<DeviceRemote>) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _liveReadings = MutableStateFlow<Map<String, DeviceRemote>>(emptyMap())
@@ -441,6 +442,8 @@ class DirectBleMonitor(
             ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
         }
 
+    fun bluetoothOn(): Boolean = adapter() != null
+
     private fun adapter(): BluetoothAdapter? =
         context.getSystemService(BluetoothManager::class.java)?.adapter?.takeIf { it.isEnabled }
 
@@ -449,16 +452,17 @@ class DirectBleMonitor(
         enabled: Boolean,
         cabinWifiConnected: Boolean,
         devices: List<SavedBleDevice>,
+        pollGapMs: Long = 20_000L,
     ) {
         if (!enabled || cabinWifiConnected || devices.isEmpty() || !hasBlePermissions()) {
             stopWatch()
             return
         }
-        startWatch(devices)
+        startWatch(devices, pollGapMs)
     }
 
     @SuppressLint("MissingPermission")
-    private fun startWatch(devices: List<SavedBleDevice>) {
+    private fun startWatch(devices: List<SavedBleDevice>, pollGapMs: Long) {
         stopWatch()
         val btAdapter = adapter() ?: return
         val byAddress = devices.associateBy { it.address.uppercase() }
@@ -477,9 +481,14 @@ class DirectBleMonitor(
                             publishReading(DirectBleProtocols.toDeviceRemote(saved, decoded))
                         }
                     }
+                // Android stops a scan without filters while the screen is off.
+                val filters =
+                    devices.filter { it.kind.broadcastsOnly && BluetoothAdapter.checkBluetoothAddress(it.address.uppercase()) }
+                        .map { ScanFilter.Builder().setDeviceAddress(it.address.uppercase()).build() } +
+                        ScanFilter.Builder().setServiceData(ParcelUuid(DirectBleProtocols.BTHOME_UUID), byteArrayOf()).build()
                 val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
                 runCatching {
-                    scanner.startScan(null, settings, cb)
+                    scanner.startScan(filters, settings, cb)
                     passiveCallback = cb
                 }
             }
@@ -500,7 +509,7 @@ class DirectBleMonitor(
                                 delay(1_500L)
                             }
                         }
-                        delay(20_000L)
+                        delay(pollGapMs)
                     }
                 }
         }
@@ -591,7 +600,7 @@ class DirectBleMonitor(
     private fun publishReading(remote: DeviceRemote) {
         val next = _liveReadings.value.toMutableMap().apply { put(remote.address.uppercase(), remote) }
         _liveReadings.value = next
-        onAlertCheck(next.values.toList())
+        onReading(remote, next.values.toList())
     }
 
     @SuppressLint("MissingPermission")

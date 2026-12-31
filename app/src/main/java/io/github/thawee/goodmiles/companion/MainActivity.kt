@@ -195,16 +195,16 @@ private fun CompanionApp(
 ) {
     val context = LocalContext.current
     val store = remember(context) { CompanionStore(context) }
-    val notifier = remember(context) { AlertNotifier(context) }
-    val bleMonitor = remember(context) { DirectBleMonitor(context, notifier::onDevicesUpdated) }
+    val campWatch = remember(context) { CampWatch.get(context) }
+    val bleMonitor = campWatch.monitor
+    val night by campWatch.night.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    DisposableEffect(bleMonitor) {
-        onDispose {
-            bleMonitor.stopWatch()
-            bleMonitor.stopDiscoveryScan()
-        }
+    DisposableEffect(campWatch) {
+        // Resumes a night that a phone restart or a force stop cut short.
+        if (store.nightWatchOn && campWatch.night.value == null) NightWatchService.start(context)
+        onDispose { campWatch.onScreenClosed() }
     }
 
     fun toast(msg: String) {
@@ -406,8 +406,8 @@ private fun CompanionApp(
             toast(if (hasBlePermissions) "Ignition-Off BLE watch enabled" else "Bluetooth permission is needed for direct BLE camp monitoring")
         }
 
-    LaunchedEffect(bleWatchEnabled, connected, savedBleDevices, hasBlePermissions) {
-        bleMonitor.syncState(
+    LaunchedEffect(bleWatchEnabled, connected, savedBleDevices, hasBlePermissions, night == null) {
+        campWatch.syncFromScreen(
             enabled = bleWatchEnabled,
             cabinWifiConnected = connected,
             devices = savedBleDevices,
@@ -506,7 +506,7 @@ private fun CompanionApp(
                 }
                 connected = true
                 store.saveLastStatusJson(raw)
-                notifier.onDevicesUpdated(parsed.devices)
+                campWatch.onCabinDevices(parsed.devices)
                 mergeImportedBleDevices(
                     parsed.devices.mapNotNull { d ->
                         val addr = d.address.trim().uppercase().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
@@ -732,6 +732,23 @@ private fun CompanionApp(
                                 liveReadings = liveBleReadings,
                                 discoveredCandidates = discoveredBle,
                                 scanning = scanningBle,
+                                night = night,
+                                onToggleNight = { on ->
+                                    when {
+                                        !on -> NightWatchService.stop(context)
+                                        !hasBlePermissions -> blePermissionLauncher.launch(bleMonitor.requiredPermissions())
+                                        !hasNotificationPermission -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        !connected && !bleMonitor.bluetoothOn() -> toast("Turn on Bluetooth first")
+                                        else -> {
+                                            // Devices imported from a camp backup may not be in the saved list the service reads.
+                                            store.saveBleDevices(savedBleDevices)
+                                            NightWatchService.start(context)
+                                        }
+                                    }
+                                },
+                                onTestAlarm = {
+                                    if (hasNotificationPermission) campWatch.testAlarm() else notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                },
                                 onToggleWatch = { on ->
                                     bleWatchEnabled = on
                                     store.bleWatchEnabled = on
