@@ -10,6 +10,18 @@ class CompanionStore(context: Context) {
     private val goodmilesBackupFile = File(context.filesDir, "last-goodmiles-backup.json")
     private val lastStatusFile = File(context.filesDir, "last-cabin-status.json")
     private val tripPlanFile = File(context.filesDir, "trip-plan.json")
+    private val bleDevicesFile = File(context.filesDir, "ble-devices.json")
+    private val vanLogbookFile = File(context.filesDir, "phone-van-logbook.json")
+    private val packingFile = File(context.filesDir, "packing-checklist.json")
+    private val diaryFile = File(context.filesDir, "campsite-diary.json")
+
+    var bleWatchEnabled: Boolean
+        get() = prefs.getBoolean("ble_watch_enabled", true)
+        set(value) = prefs.edit().putBoolean("ble_watch_enabled", value).apply()
+
+    var dieselPriceThb: Double
+        get() = prefs.getFloat("diesel_price_thb", 33.0f).toDouble()
+        set(value) = prefs.edit().putFloat("diesel_price_thb", value.toFloat()).apply()
 
     var tripPlanDirty: Boolean
         get() = prefs.getBoolean("trip_plan_dirty", false)
@@ -110,4 +122,61 @@ class CompanionStore(context: Context) {
         tripPlanFile.takeIf { it.exists() }?.let { file ->
             runCatching { TripPlanCodec.decode(file.readText()) }.getOrNull()
         } ?: TripPlanModel()
+
+    @Suppress("UNCHECKED_CAST")
+    fun loadBleDevices(): List<SavedBleDevice> =
+        bleDevicesFile.takeIf { it.exists() }?.let { file ->
+            runCatching {
+                SimpleJson.parseArray(file.readText()).mapNotNull { it as? Map<String, Any?> }.mapNotNull { o ->
+                    val addr = o.str("address")?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    val kind = BleCampKind.fromWire(o.str("kind")) ?: return@mapNotNull null
+                    SavedBleDevice(
+                        address = addr,
+                        name = o.str("name") ?: kind.label,
+                        kind = kind,
+                        lowPercent = o.intVal("lowPercent") ?: 20,
+                        supplyTenths = o.intVal("supplyTenths") ?: 120,
+                        litres = o.intVal("litres") ?: 40,
+                        ampHours = o.intVal("ampHours") ?: 120,
+                    )
+                }
+            }.getOrNull()
+        } ?: emptyList()
+
+    fun saveBleDevices(devices: List<SavedBleDevice>) {
+        val payload =
+            devices.map { d ->
+                mapOf(
+                    "address" to d.address.uppercase(),
+                    "name" to d.name,
+                    "kind" to d.kind.name,
+                    "lowPercent" to d.lowPercent,
+                    "supplyTenths" to d.supplyTenths,
+                    "litres" to d.litres,
+                    "ampHours" to d.ampHours,
+                )
+            }
+        runCatching { bleDevicesFile.writeText(SimpleJson.encode(payload)) }
+    }
+
+    fun loadVanLogbook(): PhoneVanLogbook =
+        vanLogbookFile.takeIf { it.exists() }?.let { VanLoggerCodec.decodeLogbook(it.readText()) } ?: PhoneVanLogbook()
+
+    fun saveVanLogbook(log: PhoneVanLogbook) {
+        runCatching { vanLogbookFile.writeText(VanLoggerCodec.encodeLogbook(log)) }
+    }
+
+    fun loadPackingChecklist(): PackingChecklistModel =
+        packingFile.takeIf { it.exists() }?.let { CampNotebookCodec.decodePacking(it.readText()) } ?: PackingChecklistModel()
+
+    fun savePackingChecklist(model: PackingChecklistModel) {
+        runCatching { packingFile.writeText(CampNotebookCodec.encodePacking(model)) }
+    }
+
+    fun loadCampsiteDiary(): List<CampsiteDiaryEntry> =
+        diaryFile.takeIf { it.exists() }?.let { CampNotebookCodec.decodeDiary(it.readText()) } ?: emptyList()
+
+    fun saveCampsiteDiary(entries: List<CampsiteDiaryEntry>) {
+        runCatching { diaryFile.writeText(CampNotebookCodec.encodeDiary(entries)) }
+    }
 }

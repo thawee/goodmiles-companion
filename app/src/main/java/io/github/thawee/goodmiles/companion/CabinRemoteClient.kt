@@ -31,6 +31,8 @@ data class GoodmilesRemote(
     val carName: String? = null,
     val dtcCodes: List<String> = emptyList(),
     val expiringPaper: String? = null,
+    val continuousDriveMin: Int? = null,
+    val breakDue: Boolean = false,
 )
 
 data class ParkedRemote(
@@ -114,6 +116,11 @@ object CabinRemoteClient {
         return getText("${base}api/goodmiles-backup")
     }
 
+    fun pushGoodmilesEntries(baseUrl: String, entriesJson: String): RemoteResult {
+        val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
+        return postAction("${base}api/goodmiles-entries", entriesJson.toByteArray(Charsets.UTF_8))
+    }
+
     fun fetchTripPlan(baseUrl: String): TripPlanModel {
         val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
         return TripPlanCodec.decode(getText("${base}api/trip"))
@@ -184,6 +191,8 @@ object CabinRemoteClient {
                 carName = it.str("carName"),
                 dtcCodes = it.arr("dtcCodes").mapNotNull { c -> c as? String }.filter { c -> c.isNotBlank() },
                 expiringPaper = it.str("expiringPaper"),
+                continuousDriveMin = it.intVal("continuousDriveMin"),
+                breakDue = it.boolVal("breakDue"),
             )
         }
         val parked = obj.obj("parked")?.let { p ->

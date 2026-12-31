@@ -8,14 +8,17 @@
 
 Goodmiles Cabin's **Phone remote** dialog (`CampRemoteServer`) advertises `_goodmiles-cabin._tcp.` over mDNS with TXT record `token=<80-bit-hex>`. Goodmiles Companion resolves the host/port/token automatically and calls:
 
-- `GET /<token>/api/status` — live JSON snapshot (Goodmiles OBD, Tonight weather + PM2.5, calibrated head-unit pitch/roll leveler, Camp devices, Before Leaving checklist)
-- `GET /<token>/api/backup` — download Camp backup JSON (`goodmiles-cabin-camp-backup` v1)
+- `GET /<token>/api/status` — live JSON snapshot (Goodmiles OBD + coffee-break status, Tonight weather + PM2.5, calibrated head-unit pitch/roll leveler, Camp devices, Before Leaving checklist)
+- `GET /<token>/api/backup` — download Camp backup JSON (`goodmiles-cabin-camp-backup` v1, also auto-imports BLE device addresses for Ignition-Off Direct BLE Watch)
+- `GET /<token>/api/goodmiles-backup` — download Goodmiles Maintenance & Vehicle Papers JSON backup
+- `POST /<token>/api/goodmiles-entries` — push phone-logged pump fill-ups and workshop service records into Goodmiles (`TelemetryProvider` `apply_companion_entries`)
+- `GET` / `POST /<token>/api/trip` & `POST /<token>/api/trip/stop` — sync ordered multi-stop Road-Trip Plan and GPS auto-visit progress
 - `POST /<token>/api/checklist` — toggle a checklist item
 - `POST /<token>/api/link` — add a camp link (`https://...`)
 - `POST /<token>/api/spot` — add a coordinate camp spot
 - `POST /<token>/api/places` — upload a `.gpx` or `.kml` file
 
-Because the head unit owns the single active Bluetooth connection to JK BMS batteries and BLE `1234` compressor fridges, relaying live telemetry over local Wi-Fi lets both the head unit and phone monitor simultaneously without fighting over BLE slots.
+While Cabin Wi-Fi is connected, the head unit owns the single active Bluetooth connection to JK BMS batteries and BLE `1234` compressor fridges and relays telemetry over Wi-Fi. When the head unit powers off with the ignition, Companion's **Direct BLE Monitor** (`DirectBleMonitor.kt`) passively listens to BTHome v2 (`0xFCD2`) sensors/tanks/12V shunts and sequentially polls JK BMS (`0xFFE0`) and BLE `1234` fridges, yielding automatically when Cabin Wi-Fi reconnects.
 
 ## Build & test
 
