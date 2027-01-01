@@ -38,7 +38,7 @@ import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val LogOkGreen = Color(0xFF22C55E)
+private val LogOkGreen = Color(0xFF0D9488)
 private val LogWarnAmber = Color(0xFFF59E0B)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -48,6 +48,7 @@ fun VanLoggerAndExpensesSection(
     logbook: PhoneVanLogbook,
     connected: Boolean,
     pushingEntries: Boolean,
+    paired: Boolean = connected,
     onAddFillUp: (PhoneFillUpEntry, Boolean) -> Unit,
     onAddService: (PhoneServiceEntry, Boolean) -> Unit,
     onAddExpense: (TripExpenseEntry) -> Unit,
@@ -99,17 +100,22 @@ fun VanLoggerAndExpensesSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "PUMP FILL-UP, SERVICE & EXPENSE LOGGER",
+                    "Fuel, service and expenses",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val pending = logbook.pendingSyncCount
+                val syncStatus = vanSyncStatus(connected, paired, pending, pushingEntries)
                 Text(
-                    if (pending > 0) "$pending QUEUED FOR VAN" else "2-WAY SYNC READY",
+                    syncStatus.label,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (pending > 0) LogWarnAmber else LogOkGreen,
+                    color = when (syncStatus.tone) {
+                        StatusTone.NORMAL -> LogOkGreen
+                        StatusTone.CAUTION -> LogWarnAmber
+                        StatusTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier =
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -120,7 +126,7 @@ fun VanLoggerAndExpensesSection(
             Spacer(Modifier.height(8.dp))
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0 to "Fuel Pump", 1 to "Service", 2 to "Expenses").forEach { (idx, label) ->
+                listOf(0 to "Fuel", 1 to "Service", 2 to "Expenses").forEach { (idx, label) ->
                     val sel = activeTab == idx
                     Text(
                         text = label,
@@ -142,7 +148,7 @@ fun VanLoggerAndExpensesSection(
             when (activeTab) {
                 0 -> {
                     Text(
-                        "Log diesel right at the pump — calculates litres & km/L immediately and syncs to Goodmiles when the van starts.",
+                        "Save fuel on this phone. Records sync when Cabin connects.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -426,9 +432,9 @@ fun VanLoggerAndExpensesSection(
                 ) {
                     Text(
                         when {
-                            pushingEntries -> "Pushing to Goodmiles on Van…"
-                            connected -> "Push ${logbook.pendingSyncCount} Queued Record(s) to Van Now"
-                            else -> "${logbook.pendingSyncCount} Record(s) Queued — Connect to Cabin to sync"
+                            pushingEntries -> "Syncing records…"
+                            connected -> "Sync " + countLabel(logbook.pendingSyncCount, "record")
+                            else -> "Connect to Cabin to sync"
                         },
                     )
                 }

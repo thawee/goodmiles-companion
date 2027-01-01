@@ -24,6 +24,12 @@ While Cabin Wi-Fi is connected, the head unit owns the single active Bluetooth c
 
 `NightWatchService` is a foreground service (`connectedDevice`, plus `location` before Android 12) that runs until the user stops it. Every minute it looks for Cabin on Wi-Fi: if Cabin answers, it uses Cabin's readings and leaves Bluetooth alone; otherwise it scans and polls directly. Scans use filters because Android stops unfiltered ones while the screen is off, and restart every 5 minutes because Android sidelines long ones. `NightWatch.kt` holds the alarm rules: each problem rings once, the same problem stays quiet for 30 minutes if it comes and goes, and 15 minutes without a reading counts as a problem. The service resumes after Android restarts it, but after a phone reboot it resumes only when the app is opened.
 
+## Phone storage recovery
+
+Phone documents are written through a synced temporary file and atomic replacement. Before a valid document changes, its last saved generation is retained as `<name>.previous`. If the current JSON is damaged or unreadable, Companion opens that previous generation when available and shows a warning; recent edits may be missing. A damaged source is preserved as `<name>.damaged` before a later save replaces it. These copies stay in app-private storage and are removed if app data is cleared or the app is uninstalled. They are local recovery copies, not an external backup.
+
+If a write fails, the newest changes stay in memory and **Retry saving** retries all affected documents. Keep the app open until this succeeds: unsaved edits cannot be guaranteed after process termination or a full disk. **Today → App status** reports pending saves, recovered documents, sensor watch state and sync counts. **Copy status** excludes pairing addresses, locations and personal records. Today also distinguishes saved Cabin status from a live connection; older cached status without a receipt timestamp is shown with an unknown contact time.
+
 ## Build & test
 
 ```sh

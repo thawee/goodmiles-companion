@@ -7,14 +7,14 @@ package io.github.thawee.goodmiles.companion
 object SimpleJson {
     fun parseObject(text: String): Map<String, Any?> {
         val p = Parser(text)
-        val v = p.value()
+        val v = p.document()
         @Suppress("UNCHECKED_CAST")
         return v as? Map<String, Any?> ?: error("Expected JSON object")
     }
 
     fun parseArray(text: String): List<Any?> {
         val p = Parser(text)
-        val v = p.value()
+        val v = p.document()
         @Suppress("UNCHECKED_CAST")
         return v as? List<Any?> ?: error("Expected JSON array")
     }
@@ -50,6 +50,11 @@ object SimpleJson {
 
     private class Parser(private val s: String) {
         private var i = 0
+
+        fun document(): Any? = value().also {
+            ws()
+            require(i == s.length) { "Unexpected data after JSON document" }
+        }
 
         fun value(): Any? {
             ws()

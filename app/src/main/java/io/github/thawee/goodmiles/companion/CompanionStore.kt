@@ -5,6 +5,12 @@ import java.io.File
 
 /** Lightweight local persistence for paired URL, recent URLs, cached Cabin status, trip queue, backups, and phone papers. */
 class CompanionStore(context: Context) {
+    private val documents = LocalDocuments(validate = ::validatePhoneDocument)
+    val failedWrites = documents.failedFiles
+    internal val recoveries = documents.recoveries
+    fun retryFailedWrites(): Boolean = documents.retry()
+
+    private val queueFile = File(context.filesDir, "trip-queue.json")
     private val prefs = context.getSharedPreferences("goodmiles_companion", Context.MODE_PRIVATE)
     private val campBackupFile = File(context.filesDir, "last-camp-backup.json")
     private val goodmilesBackupFile = File(context.filesDir, "last-goodmiles-backup.json")
@@ -28,8 +34,10 @@ class CompanionStore(context: Context) {
         set(value) = prefs.edit().putFloat("diesel_price_thb", value.toFloat()).apply()
 
     var tripPlanDirty: Boolean
-        get() = prefs.getBoolean("trip_plan_dirty", false)
-        set(value) = prefs.edit().putBoolean("trip_plan_dirty", value).apply()
+        get() = documents.read(tripPlanFile)?.let { raw ->
+            runCatching { SimpleJson.parseObject(raw)["_phoneDirty"] as? Boolean }.getOrNull()
+        } ?: prefs.getBoolean("trip_plan_dirty", false)
+        set(value) { saveTripPlan(loadTripPlan(), dirty = value) }
 
     var cabinUrl: String
         get() = prefs.getString("cabin_url", "").orEmpty()
@@ -50,7 +58,7 @@ class CompanionStore(context: Context) {
 
     @Suppress("UNCHECKED_CAST")
     fun loadQueue(): List<QueuedTripItem> {
-        val raw = prefs.getString("trip_queue", null) ?: return emptyList()
+        val raw = documents.read(queueFile) ?: prefs.getString("trip_queue", null) ?: return emptyList()
         return runCatching {
             SimpleJson.parseArray(raw).mapNotNull { it as? Map<String, Any?> }.mapIndexed { i, o ->
                 QueuedTripItem(
@@ -77,25 +85,31 @@ class CompanionStore(context: Context) {
                     }
                 }
             }
-        prefs.edit().putString("trip_queue", SimpleJson.encode(payload)).apply()
+        documents.write(queueFile, SimpleJson.encode(payload))
     }
 
-    fun saveCampBackup(json: String) = campBackupFile.writeText(json)
+    fun saveCampBackup(json: String) = documents.write(campBackupFile, json)
 
-    fun loadCampBackup(): String? = campBackupFile.takeIf { it.exists() }?.readText()
+    fun loadCampBackup(): String? = documents.read(campBackupFile)
 
-    fun saveGoodmilesBackup(json: String) = goodmilesBackupFile.writeText(json)
+    fun saveGoodmilesBackup(json: String) = documents.write(goodmilesBackupFile, json)
 
-    fun loadGoodmilesBackup(): String? = goodmilesBackupFile.takeIf { it.exists() }?.readText()
+    fun loadGoodmilesBackup(): String? = documents.read(goodmilesBackupFile)
 
     fun saveLastStatusJson(json: String) {
-        runCatching { lastStatusFile.writeText(json) }
+        val receivedAt = System.currentTimeMillis()
+        val payload = SimpleJson.parseObject(json) + ("_phoneReceivedAtMs" to receivedAt)
+        documents.write(lastStatusFile, SimpleJson.encode(payload))
     }
 
     fun loadLastStatus(): CabinStatus? =
-        lastStatusFile.takeIf { it.exists() }?.let { file ->
-            runCatching { CabinRemoteClient.parseStatus(file.readText()) }.getOrNull()
+        documents.read(lastStatusFile)?.let { raw ->
+            runCatching { CabinRemoteClient.parseStatus(raw) }.getOrNull()
         }
+
+    fun lastCabinContactMs(): Long? = documents.read(lastStatusFile)?.let { raw ->
+        runCatching { SimpleJson.parseObject(raw).longVal("_phoneReceivedAtMs") }.getOrNull()
+    }
 
     fun saveParked(parked: ParkedRemote) {
         val map =
@@ -118,20 +132,20 @@ class CompanionStore(context: Context) {
         }.getOrNull()
     }
 
-    fun saveTripPlan(plan: TripPlanModel) {
-        runCatching { tripPlanFile.writeText(TripPlanCodec.encode(plan)) }
+    fun saveTripPlan(plan: TripPlanModel, dirty: Boolean = tripPlanDirty) {
+        documents.write(tripPlanFile, encodeLocalTripPlan(plan, dirty))
     }
 
     fun loadTripPlan(): TripPlanModel =
-        tripPlanFile.takeIf { it.exists() }?.let { file ->
-            runCatching { TripPlanCodec.decode(file.readText()) }.getOrNull()
+        documents.read(tripPlanFile)?.let { raw ->
+            runCatching { TripPlanCodec.decode(raw) }.getOrNull()
         } ?: TripPlanModel()
 
     @Suppress("UNCHECKED_CAST")
     fun loadBleDevices(): List<SavedBleDevice> =
-        bleDevicesFile.takeIf { it.exists() }?.let { file ->
+        documents.read(bleDevicesFile)?.let { raw ->
             runCatching {
-                SimpleJson.parseArray(file.readText()).mapNotNull { it as? Map<String, Any?> }.mapNotNull { o ->
+                SimpleJson.parseArray(raw).mapNotNull { it as? Map<String, Any?> }.mapNotNull { o ->
                     val addr = o.str("address")?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                     val kind = BleCampKind.fromWire(o.str("kind")) ?: return@mapNotNull null
                     SavedBleDevice(
@@ -147,7 +161,7 @@ class CompanionStore(context: Context) {
             }.getOrNull()
         } ?: emptyList()
 
-    fun saveBleDevices(devices: List<SavedBleDevice>) {
+    fun saveBleDevices(devices: List<SavedBleDevice>): Boolean {
         val payload =
             devices.map { d ->
                 mapOf(
@@ -160,27 +174,27 @@ class CompanionStore(context: Context) {
                     "ampHours" to d.ampHours,
                 )
             }
-        runCatching { bleDevicesFile.writeText(SimpleJson.encode(payload)) }
+        return documents.write(bleDevicesFile, SimpleJson.encode(payload))
     }
 
     fun loadVanLogbook(): PhoneVanLogbook =
-        vanLogbookFile.takeIf { it.exists() }?.let { VanLoggerCodec.decodeLogbook(it.readText()) } ?: PhoneVanLogbook()
+        documents.read(vanLogbookFile)?.let(VanLoggerCodec::decodeLogbook) ?: PhoneVanLogbook()
 
     fun saveVanLogbook(log: PhoneVanLogbook) {
-        runCatching { vanLogbookFile.writeText(VanLoggerCodec.encodeLogbook(log)) }
+        documents.write(vanLogbookFile, VanLoggerCodec.encodeLogbook(log))
     }
 
     fun loadPackingChecklist(): PackingChecklistModel =
-        packingFile.takeIf { it.exists() }?.let { CampNotebookCodec.decodePacking(it.readText()) } ?: PackingChecklistModel()
+        documents.read(packingFile)?.let(CampNotebookCodec::decodePacking) ?: PackingChecklistModel()
 
     fun savePackingChecklist(model: PackingChecklistModel) {
-        runCatching { packingFile.writeText(CampNotebookCodec.encodePacking(model)) }
+        documents.write(packingFile, CampNotebookCodec.encodePacking(model))
     }
 
     fun loadCampsiteDiary(): List<CampsiteDiaryEntry> =
-        diaryFile.takeIf { it.exists() }?.let { CampNotebookCodec.decodeDiary(it.readText()) } ?: emptyList()
+        documents.read(diaryFile)?.let(CampNotebookCodec::decodeDiary) ?: emptyList()
 
     fun saveCampsiteDiary(entries: List<CampsiteDiaryEntry>) {
-        runCatching { diaryFile.writeText(CampNotebookCodec.encodeDiary(entries)) }
+        documents.write(diaryFile, CampNotebookCodec.encodeDiary(entries))
     }
 }

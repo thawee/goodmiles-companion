@@ -40,12 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val BleOkGreen = Color(0xFF22C55E)
+private val BleOkGreen = Color(0xFF0D9488)
 private val BleWarnAmber = Color(0xFFF59E0B)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DirectBleCampCard(
+internal fun DirectBleCampCard(
     cabinConnected: Boolean,
     bleWatchEnabled: Boolean,
     hasBlePermissions: Boolean,
@@ -63,17 +63,10 @@ fun DirectBleCampCard(
     onSaveDevice: (SavedBleDevice) -> Unit,
     onDeleteDevice: (String) -> Unit,
     cabinReadings: List<DeviceRemote> = emptyList(),
+    watchStatus: CompanionStatus,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var editingCandidate by remember { mutableStateOf<DiscoveredBleCandidate?>(null) }
-
-    val badge =
-        when {
-            night != null -> "WATCHING TONIGHT"
-            cabinConnected -> "CABIN + BROADCAST RECOVERY"
-            bleWatchEnabled && hasBlePermissions && savedDevices.isNotEmpty() -> "PHONE BLUETOOTH WATCH"
-            else -> "IGNITION-OFF READY"
-        }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -87,16 +80,20 @@ fun DirectBleCampCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "IGNITION-OFF BLE CAMP MONITOR",
+                    "Camp sensors",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    badge,
+                    watchStatus.label,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (badge == "PHONE BLUETOOTH WATCH" || night != null) BleOkGreen else BleWarnAmber,
+                    color = when (watchStatus.tone) {
+                        StatusTone.NORMAL -> BleOkGreen
+                        StatusTone.CAUTION -> BleWarnAmber
+                        StatusTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier =
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -112,7 +109,7 @@ fun DirectBleCampCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Direct Phone Bluetooth Watch", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Phone Bluetooth watch", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text(
                         if (cabinConnected) {
                             "Cabin owns battery and fridge Bluetooth. The phone can recover missing broadcast sensors without taking those connections."
