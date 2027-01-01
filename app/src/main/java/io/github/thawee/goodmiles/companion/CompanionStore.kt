@@ -10,16 +10,17 @@ class CompanionStore(context: Context) {
     internal val recoveries = documents.recoveries
     fun retryFailedWrites(): Boolean = documents.retry()
 
-    private val queueFile = File(context.filesDir, "trip-queue.json")
-    private val prefs = context.getSharedPreferences("goodmiles_companion", Context.MODE_PRIVATE)
-    private val campBackupFile = File(context.filesDir, "last-camp-backup.json")
-    private val goodmilesBackupFile = File(context.filesDir, "last-goodmiles-backup.json")
-    private val lastStatusFile = File(context.filesDir, "last-cabin-status.json")
-    private val tripPlanFile = File(context.filesDir, "trip-plan.json")
-    private val bleDevicesFile = File(context.filesDir, "ble-devices.json")
-    private val vanLogbookFile = File(context.filesDir, "phone-van-logbook.json")
-    private val packingFile = File(context.filesDir, "packing-checklist.json")
-    private val diaryFile = File(context.filesDir, "campsite-diary.json")
+    private val records = PhoneBackupStore(context)
+    private val queueFile = File(records.directory, "trip-queue.json")
+    private val prefs = records.phone
+    private val campBackupFile = File(records.directory, "last-camp-backup.json")
+    private val goodmilesBackupFile = File(records.directory, "last-goodmiles-backup.json")
+    private val lastStatusFile = File(records.directory, "last-cabin-status.json")
+    private val tripPlanFile = File(records.directory, "trip-plan.json")
+    private val bleDevicesFile = File(records.directory, "ble-devices.json")
+    private val vanLogbookFile = File(records.directory, "phone-van-logbook.json")
+    private val packingFile = File(records.directory, "packing-checklist.json")
+    private val diaryFile = File(records.directory, "campsite-diary.json")
 
     var bleWatchEnabled: Boolean
         get() = prefs.getBoolean("ble_watch_enabled", true)

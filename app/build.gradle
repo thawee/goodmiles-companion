@@ -8,11 +8,16 @@ android {
     compileSdk 37
 
     defaultConfig {
-        applicationId "io.github.thawee.goodmiles.companion"
+        // Keep legacy 1.x installations available for migration across the signer change.
+        applicationId "io.github.thawee.goodmiles.companion.stable"
         minSdk 29
         targetSdk 37
-        versionCode((System.getenv("VERSION_CODE") ?: "10900").toInteger())
-        versionName(System.getenv("VERSION_NAME") ?: "1.9.0")
+        versionCode((System.getenv("VERSION_CODE") ?: "20001").toInteger())
+        versionName(System.getenv("VERSION_NAME") ?: "2.0.1")
+    }
+
+    buildTypes {
+        debug { applicationIdSuffix ".debug" }
     }
 
     compileOptions {

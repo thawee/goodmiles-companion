@@ -9,3 +9,7 @@ local.properties
 *.keystore
 *.p12
 .DS_Store
+
+__pycache__/
+phone-records.json
+goodmiles-phone*.json

@@ -17,6 +17,8 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -141,6 +143,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        val decor = window.decorView
+        decor.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
+            private var drawn = false
+            override fun onDraw() {
+                if (drawn) return
+                drawn = true
+                decor.post {
+                    PhoneDiagnostics.markFirstDraw()
+                    if (decor.viewTreeObserver.isAlive) decor.viewTreeObserver.removeOnDrawListener(this)
+                }
+            }
+        })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -245,6 +259,11 @@ private fun CompanionApp(
     var lastCabinContactMs by remember { mutableStateOf(store.lastCabinContactMs()) }
     var statusClockMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var showPhoneStatus by remember { mutableStateOf(false) }
+    var pilotSnapshot by remember { mutableStateOf<PhonePilotSnapshot?>(null) }
+    LaunchedEffect(showPhoneStatus) {
+        if (showPhoneStatus) pilotSnapshot = withContext(Dispatchers.IO) { PhoneDiagnostics.snapshot(context) }
+        else pilotSnapshot = null
+    }
     var connected by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(store.loadQueue()) }
     var syncingQueue by remember { mutableStateOf(false) }
@@ -431,6 +450,12 @@ private fun CompanionApp(
             toast(if (granted) "Cabin warning alerts enabled" else "Alerts remain off until enabled in Android Settings")
         }
 
+    fun requestAlerts() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val cameraPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) showQrScanner = true else toast("Camera permission needed to scan QR codes")
@@ -540,8 +565,12 @@ private fun CompanionApp(
             connected = false
             return@LaunchedEffect
         }
+        PhoneDiagnostics.tracker.connecting(SystemClock.elapsedRealtime())
         while (true) {
-            val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatusWithRaw(base) }.getOrNull() }
+            val health = PhoneDiagnostics.counts(vanLogbook.pendingSyncCount + queue.size + (if (tripDirty) 1 else 0), failedWrites.size)
+            val started = SystemClock.elapsedRealtime()
+            val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatusWithRaw(base, health) }.getOrNull() }
+            PhoneDiagnostics.tracker.statusResult(fetched != null, started, SystemClock.elapsedRealtime())
             statusClockMs = System.currentTimeMillis()
             if (fetched != null) {
                 val (raw, parsed) = fetched
@@ -789,10 +818,11 @@ private fun CompanionApp(
                         OutlinedButton(onClick = { tab = Tab.VAN }) { Text("Log fuel") }
                         OutlinedButton(onClick = { tab = Tab.TRIP }) { Text("Open trip") }
                     }
-                    if (failedWrites.isEmpty() && documentRecoveries.isEmpty()) {
-                        TextButton(onClick = { showPhoneStatus = true }) { Text("App status") }
-                    }
                 }
+            }
+
+            if (tab == Tab.CABIN && failedWrites.isEmpty() && documentRecoveries.isEmpty()) {
+                TextButton(onClick = { showPhoneStatus = true }) { Text("App status") }
             }
 
             if (showPhoneStatus) {
@@ -802,21 +832,35 @@ private fun CompanionApp(
                     if (expectedAddresses.isEmpty()) "No sensors configured" else watchStatus.label,
                     pendingSummary(vanLogbook.pendingSyncCount, queue.size, tripDirty),
                     failedWrites, documentRecoveries,
-                )
+                ) + "\n\n" + (pilotSnapshot?.report() ?: "Measuring phone health…") +
+                    "\nSync health: " + vanSyncStatus(connected, urlInput.isNotBlank(), vanLogbook.pendingSyncCount + queue.size + (if (tripDirty) 1 else 0), syncingQueue || syncingGoodmiles || pushingVanEntries).label +
+                    "\nPending counts: ${vanLogbook.pendingSyncCount} records · ${queue.size} stops · ${if (tripDirty) 1 else 0} trip plan · ${failedWrites.size} save failures"
                 AlertDialog(
                     onDismissRequest = { showPhoneStatus = false },
                     title = { Text("App status") },
                     text = { Text(report, modifier = Modifier.verticalScroll(rememberScrollState()), fontSize = 13.sp) },
                     confirmButton = {
-                        TextButton(onClick = {
-                            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Goodmiles app status", report))
-                            toast("App status copied")
-                        }) { Text("Copy status") }
+                        Row {
+                            TextButton(enabled = pilotSnapshot != null, onClick = {
+                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Goodmiles Companion health report")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }, "Share app status"))
+                            }) { Text("Share report") }
+                            TextButton(enabled = pilotSnapshot != null, onClick = {
+                                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Goodmiles app status", report))
+                                toast("App status copied")
+                            }) { Text("Copy status") }
+                        }
                     },
                     dismissButton = { TextButton(onClick = { showPhoneStatus = false }) { Text("Done") } },
                 )
             }
 
+            if (tab == Tab.CABIN && urlInput.isBlank() && savedBleDevices.isEmpty()) {
+                PhoneBackupPanel(allowExport = false, onFeedback = ::toast)
+            }
             if (availableUpdate != null && (tab != Tab.CABIN || urlInput.isNotBlank())) updatePanel()
 
             when (tab) {
@@ -840,11 +884,7 @@ private fun CompanionApp(
                         onOpenTripTab = { tab = Tab.TRIP },
                         parked = status?.parked ?: lastParked,
                         hasNotificationPermission = hasNotificationPermission,
-                        onRequestNotifications = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        },
+                        onRequestNotifications = ::requestAlerts,
                         onInspectDtc = { code ->
                             dtcQuery = code
                             tab = Tab.VAN
@@ -853,7 +893,7 @@ private fun CompanionApp(
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.toggleChecklist(urlInput, item) }.getOrNull() }
                                 if (res?.ok == true) {
-                                    val refreshed = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatusWithRaw(urlInput) }.getOrNull() }
+                                    val refreshed = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatusWithRaw(urlInput, PhoneDiagnostics.counts(vanLogbook.pendingSyncCount + queue.size + (if (tripDirty) 1 else 0), failedWrites.size)) }.getOrNull() }
                                     if (refreshed != null) {
                                         status = refreshed.second
                                         store.saveLastStatusJson(refreshed.first)
@@ -879,7 +919,7 @@ private fun CompanionApp(
                                     when {
                                         !on -> NightWatchService.stop(context)
                                         !hasBlePermissions -> blePermissionLauncher.launch(bleMonitor.requiredPermissions())
-                                        !hasNotificationPermission -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        !hasNotificationPermission -> requestAlerts()
                                         !connected && !bleMonitor.bluetoothOn() -> toast("Turn on Bluetooth first")
                                         else -> {
                                             // Devices imported from a camp backup may not be in the saved list the service reads.
@@ -889,7 +929,7 @@ private fun CompanionApp(
                                     }
                                 },
                                 onTestAlarm = {
-                                    if (hasNotificationPermission) campWatch.testAlarm() else notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    if (hasNotificationPermission) campWatch.testAlarm() else requestAlerts()
                                 },
                                 onToggleWatch = { on ->
                                     bleWatchEnabled = on
@@ -1140,6 +1180,7 @@ private fun CompanionApp(
                             VanLoggerAndExpensesSection(
                                 summary = effectiveVehicleSummary,
                                 logbook = vanLogbook,
+                                dieselPriceThb = dieselPriceThb,
                                 connected = connected,
                                 pushingEntries = pushingVanEntries,
                                 paired = urlInput.isNotBlank(),
@@ -1215,6 +1256,7 @@ private fun CompanionApp(
                     )
             }
             if (tab == Tab.VAN && availableUpdate == null) updatePanel()
+            if (tab == Tab.VAN) PhoneBackupPanel(allowExport = true, onFeedback = ::toast)
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -2410,4 +2452,62 @@ private fun MetricBox(
 ) = Column {
     Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (warn) WarnAmber else MaterialTheme.colorScheme.onSurface)
     Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun PhoneBackupPanel(allowExport: Boolean, onFeedback: (String) -> Unit) {
+    val context = LocalContext.current
+    val records = remember(context) { PhoneBackupStore(context) }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val data = records.export()
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(data) }
+                }.isSuccess
+            }
+            busy = false
+            onFeedback(if (saved) "Phone backup saved" else "No records or backup failed. Keep the original app.")
+        }
+    }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            val restored = withContext(Dispatchers.IO) {
+                runCatching {
+                    val backup = requireNotNull(context.contentResolver.openInputStream(uri)).use { PhoneBackup.read(it) }
+                    records.restore(backup)
+                }.isSuccess
+            }
+            busy = false
+            if (restored) {
+                android.widget.Toast.makeText(context, "Restored. Verify your records and pair Cabin again.", android.widget.Toast.LENGTH_LONG).show()
+                (context as Activity).recreate()
+            } else {
+                onFeedback("Restore failed. Use a valid phone backup on an empty installation.")
+            }
+        }
+    }
+    val empty = remember(records, allowExport) { records.isEmpty() }
+    if (empty && !allowExport) {
+        TextButton(onClick = { open.launch(arrayOf("application/json", "application/octet-stream")) }, enabled = !busy) {
+            Text("Restore phone backup before pairing")
+        }
+    } else if (allowExport) {
+        SectionCard("Phone records") {
+            Text("Includes personal trips, locations and sensor details. Keep the file private. Pair Cabin again after restoring.", fontSize = 13.sp)
+            if (empty) {
+                OutlinedButton(onClick = { open.launch(arrayOf("application/json", "application/octet-stream")) }, enabled = !busy) {
+                    Text("Restore phone backup")
+                }
+            } else {
+                OutlinedButton(onClick = { create.launch("goodmiles-phone.json") }, enabled = !busy) {
+                    Text("Save phone backup")
+                }
+            }
+        }
+    }
 }

@@ -37,6 +37,10 @@ jobs:
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="$GITHUB_REF_NAME"
           fi
+          if [[ -n "$tag" && ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Use a vMAJOR.MINOR.PATCH release tag" >&2
+            exit 1
+          fi
           echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
           if [ -n "$tag" ]; then
             ver="${tag#v}"
@@ -70,6 +74,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.0" "build-tools;37.0.0"
 
+      - name: Test legacy backup
+        run: python3 -B -m unittest discover -s tools -p 'test_*.py'
+
       - name: Run unit tests and build APKs
         env:
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
@@ -78,7 +85,6 @@ jobs:
 
       - name: Package and sign APK for release
         if: steps.meta.outputs.release_tag != ''
-        id: pkg
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -89,29 +95,7 @@ jobs:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           apk="$RUNNER_TEMP/goodmiles-companion.apk"
-          build_tools="$ANDROID_HOME/build-tools/37.0.0"
-
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
-            keystore="$(mktemp "$RUNNER_TEMP/companion-keystore.XXXXXX")"
-            trap 'rm -f "$keystore"' EXIT
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore"
-
-            "$build_tools/zipalign" -P 16 -f 4 \
-              app/build/outputs/apk/release/app-release-unsigned.apk \
-              "$RUNNER_TEMP/aligned.apk"
-            "$build_tools/apksigner" sign \
-              --ks "$keystore" \
-              --ks-pass env:STORE_PASS \
-              --ks-key-alias "$KEY_ALIAS" \
-              --key-pass env:KEY_PASS \
-              --out "$apk" \
-              "$RUNNER_TEMP/aligned.apk"
-            "$build_tools/apksigner" verify "$apk"
-            echo "signing=release" >> "$GITHUB_OUTPUT"
-          else
-            cp app/build/outputs/apk/debug/app-debug.apk "$apk"
-            echo "signing=debug" >> "$GITHUB_OUTPUT"
-          fi
+          bash tools/sign-release.sh "$apk"
 
           (cd "$RUNNER_TEMP" && sha256sum "goodmiles-companion.apk" > "goodmiles-companion.apk.sha256")
           cat "$RUNNER_TEMP/goodmiles-companion.apk.sha256"
@@ -129,25 +113,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.release_tag }}
-          SIGNING: ${{ steps.pkg.outputs.signing }}
         run: |
           files=(
             "$RUNNER_TEMP/goodmiles-companion.apk"
             "$RUNNER_TEMP/goodmiles-companion.apk.sha256"
             "$RUNNER_TEMP/goodmiles-companion-update.json"
           )
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            args=(
-              release create "$TAG" "${files[@]}"
-              --repo "$GITHUB_REPOSITORY"
-              --verify-tag
-              --title "Goodmiles Companion $TAG"
-              --generate-notes
-            )
-            if [ "$SIGNING" = "debug" ]; then
-              args+=(--notes "Signed with the default debug keystore (configure ANDROID_KEYSTORE_* repository secrets for release signing).")
-            fi
-            gh "${args[@]}"
-          fi
+          gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Goodmiles Companion $TAG" --generate-notes \
+            --notes "Upgrading from 1.x? Keep your existing app until you have migrated and verified your records. See the README for USB backup instructions."

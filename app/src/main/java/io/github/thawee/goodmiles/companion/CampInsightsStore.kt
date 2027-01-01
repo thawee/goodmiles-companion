@@ -3,7 +3,7 @@ package io.github.thawee.goodmiles.companion
 import android.content.Context
 
 class CampInsightsStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("camp_insights", Context.MODE_PRIVATE)
+    private val prefs = PhoneBackupStore(context.applicationContext).camp
 
     var dailyWaterLitres: Double
         get() = prefs.getString("daily_water_litres", null)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: 10.0

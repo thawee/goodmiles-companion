@@ -1,6 +1,6 @@
 # Goodmiles Companion — Technical & Hardware Guide
 
-- **Package / Application ID:** `io.github.thawee.goodmiles.companion`
+- **Application ID** `io.github.thawee.goodmiles.companion.stable` (debug adds `.debug`). The original 1.x ID remains available for side-by-side migration.
 - **Minimum Android:** Android 10 (API 29) · **Target/Compile SDK:** API 37
 - **Tech Stack:** Kotlin, Jetpack Compose Material 3, Android `NsdManager` (mDNS/DNS-SD), `HttpURLConnection`, zero-dependency `SimpleJson`, no cloud backend, no analytics.
 
@@ -39,3 +39,13 @@ export JAVA_HOME=$HOME/Library/Java/JavaVirtualMachines/temurin-21.0.12.1/Conten
 
 - Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
 - Release APK: `app/build/outputs/apk/release/app-release-unsigned.apk`
+
+## Release signing
+
+The SHA-256 of the release certificate is pinned in `tools/release-cert.sha256`. Keep the original PKCS12 file and password under `~/.android/goodmiles-companion/` outside source control, with a separate encrypted offline backup. Losing this key prevents future in-place upgrades. Never regenerate it for a routine release.
+
+From this repository, set `ANDROID_HOME`, run `./gradlew :app:assembleRelease`, then `bash tools/sign-release.sh /private/output/path/companion.apk`. The script aligns and verifies the release APK before copying it to the destination. It rejects missing CI secrets and a different signing identity.
+
+To provision an empty repository secret set, authenticate GitHub CLI for `thawee/goodmiles-companion` with repository Secrets read/write and run `bash tools/configure-release-secrets.sh`. The helper will stop if any of the four secrets already exists. For a partial setup, check the key fingerprint and fill only missing entries. Use the base64 of `release.p12` for `ANDROID_KEYSTORE_BASE64`, the file password for `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`, and `goodmiles-companion` for `ANDROID_KEY_ALIAS`. Publish a fresh version tag only after a signed upgrade test.
+
+Portable backups use an allowlist, a size limit and a SHA-256 checksum for accidental corruption. Only import your own trusted files. Restoration writes a new directory and inactive settings first. A single rename activates both, and the activity reloads the stores. The old package keeps its own data. See the README for the user steps.

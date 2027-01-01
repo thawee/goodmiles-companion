@@ -46,6 +46,7 @@ private val LogWarnAmber = Color(0xFFF59E0B)
 fun VanLoggerAndExpensesSection(
     summary: GoodmilesVehicleSummary?,
     logbook: PhoneVanLogbook,
+    dieselPriceThb: Double,
     connected: Boolean,
     pushingEntries: Boolean,
     paired: Boolean = connected,
@@ -63,7 +64,7 @@ fun VanLoggerAndExpensesSection(
     // Fill-up fields
     var fillKm by remember(summary?.odometerKm) { mutableStateOf(summary?.odometerKm?.toString().orEmpty()) }
     var fillCostThb by remember { mutableStateOf("") }
-    var fillPricePerL by remember { mutableStateOf("33.0") }
+    var fillPricePerL by remember(dieselPriceThb) { mutableStateOf(dieselPriceThb.toFloat().toString()) }
     var fillLitres by remember { mutableStateOf("") }
     var fillFullTank by remember { mutableStateOf(true) }
     var addToTripExpenses by remember { mutableStateOf(true) }

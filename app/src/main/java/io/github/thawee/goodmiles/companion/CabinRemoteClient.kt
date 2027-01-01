@@ -103,9 +103,11 @@ object CabinRemoteClient {
 
     fun fetchStatus(baseUrl: String): CabinStatus = fetchStatusWithRaw(baseUrl).second
 
-    fun fetchStatusWithRaw(baseUrl: String): Pair<String, CabinStatus> {
+    fun fetchStatusWithRaw(baseUrl: String): Pair<String, CabinStatus> = fetchStatusWithRaw(baseUrl, null)
+
+    internal fun fetchStatusWithRaw(baseUrl: String, health: PhoneHealthCounts?): Pair<String, CabinStatus> {
         val base = normalizeBaseUrl(baseUrl) ?: throw IOException("Invalid URL")
-        val raw = getText("${base}api/status")
+        val raw = getText("${base}api/status", statusHealthHeaders(base, health), followRedirects = false)
         return raw to parseStatus(raw)
     }
 
@@ -266,10 +268,21 @@ object CabinRemoteClient {
         )
     }
 
-    private fun getText(url: String): String {
+    /** Cabin pairing authenticates using one path token. Never attach health to an unpaired URL. */
+    internal fun statusHealthHeaders(baseUrl: String, health: PhoneHealthCounts?): Map<String, String> {
+        val uri = runCatching { URI(baseUrl) }.getOrNull() ?: return emptyMap()
+        if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() ||
+            uri.userInfo != null || uri.query != null || uri.fragment != null ||
+            !Regex("/[A-Za-z0-9_-]+/").matches(uri.rawPath.orEmpty())) return emptyMap()
+        return health?.headers().orEmpty()
+    }
+
+    private fun getText(url: String, headers: Map<String, String> = emptyMap(), followRedirects: Boolean = true): String {
         val conn = (URI(url).toURL().openConnection() as HttpURLConnection)
         conn.connectTimeout = 3_000
         conn.readTimeout = 4_000
+        conn.instanceFollowRedirects = followRedirects
+        headers.forEach { (name, value) -> conn.setRequestProperty(name, value) }
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

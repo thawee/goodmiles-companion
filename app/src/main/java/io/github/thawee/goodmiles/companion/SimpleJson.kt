@@ -56,7 +56,18 @@ object SimpleJson {
             require(i == s.length) { "Unexpected data after JSON document" }
         }
 
+        private var depth = 0
+
         fun value(): Any? {
+            require(++depth <= 64) { "JSON nesting limit exceeded" }
+            return try {
+                parseValue()
+            } finally {
+                depth--
+            }
+        }
+
+        private fun parseValue(): Any? {
             ws()
             if (i >= s.length) error("Unexpected end of JSON")
             return when (s[i]) {
