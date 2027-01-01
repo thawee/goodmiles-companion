@@ -234,6 +234,7 @@ private fun CompanionApp(
     var showConnectionEditor by remember { mutableStateOf(false) }
     var pollTrigger by remember { mutableIntStateOf(0) }
     var syncingGoodmiles by remember { mutableStateOf(false) }
+    val dashboardScroll = rememberScrollState()
     var availableUpdate by remember { mutableStateOf<CompanionUpdateManifest?>(null) }
     var updateStatus by remember { mutableStateOf("v${BuildConfig.VERSION_NAME} (installed)") }
     var updateChecking by remember { mutableStateOf(false) }
@@ -330,7 +331,7 @@ private fun CompanionApp(
                 is UpdateCheckResult.Available -> {
                     availableUpdate = result.manifest
                     updateStatus = "Update ${result.manifest.tag} available (${result.manifest.size / (1024 * 1024)} MB)"
-                    if (manual) toast("Update ${result.manifest.tag} available")
+                    if (manual && tab == Tab.VAN) dashboardScroll.animateScrollTo(0)
                 }
                 UpdateCheckResult.UpToDate -> {
                     availableUpdate = null
@@ -563,6 +564,51 @@ private fun CompanionApp(
         (if (!liveVehicle?.dtcCodes.isNullOrEmpty()) 1 else 0) +
         (if (liveVehicle?.breakDue == true) 1 else 0)
 
+    val updatePanel: @Composable () -> Unit = {
+        SectionCard("App Updates", badge = "v${BuildConfig.VERSION_NAME}") {
+            Text(updateStatus, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (updateDownloading) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(progress = { updateProgress }, modifier = Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val release = availableUpdate
+                if (release != null) {
+                    Button(
+                        onClick = { startUpdateDownloadAndInstall(release) },
+                        enabled = !updateDownloading,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            when {
+                                updateDownloading -> "${(updateProgress * 100).roundToInt()}%"
+                                downloadedApk != null -> "Install ${release.tag}"
+                                else -> "Download ${release.tag}"
+                            },
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = { triggerUpdateCheck(manual = true) },
+                        enabled = !updateChecking && !updateDownloading,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (updateChecking) "Checking…" else "Check for updates")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_PAGE_URL))
+                        runCatching { context.startActivity(intent) }
+                    },
+                ) {
+                    Text("Releases")
+                }
+            }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -611,7 +657,7 @@ private fun CompanionApp(
                     .fillMaxSize()
                     .padding(padding)
                     .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(dashboardScroll),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Compact brand header with live status pill
@@ -663,44 +709,7 @@ private fun CompanionApp(
                 }
             }
 
-            availableUpdate?.let { upd ->
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
-                            .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Update available: ${upd.tag}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text(updateStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Button(
-                            onClick = { startUpdateDownloadAndInstall(upd) },
-                            enabled = !updateDownloading,
-                        ) {
-                            Text(
-                                when {
-                                    updateDownloading -> "${(updateProgress * 100).roundToInt()}%"
-                                    downloadedApk != null -> "Install"
-                                    else -> "Update"
-                                },
-                            )
-                        }
-                    }
-                    if (updateDownloading) {
-                        LinearProgressIndicator(progress = { updateProgress }, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
+            if (availableUpdate != null) updatePanel()
 
             when (tab) {
                 Tab.CABIN ->
@@ -1078,14 +1087,6 @@ private fun CompanionApp(
                         },
                         query = dtcQuery,
                         onQueryChange = { dtcQuery = it },
-                        updateStatus = updateStatus,
-                        updateChecking = updateChecking,
-                        updateDownloading = updateDownloading,
-                        updateProgress = updateProgress,
-                        availableUpdate = availableUpdate,
-                        hasDownloadedApk = downloadedApk != null,
-                        onCheckUpdate = { triggerUpdateCheck(manual = true) },
-                        onInstallUpdate = { availableUpdate?.let(::startUpdateDownloadAndInstall) },
                         onImportGoodmilesBackup = { text ->
                             val parsed = runCatching { GoodmilesBackupParser.parse(text) }.getOrNull()
                             if (parsed != null) {
@@ -1098,6 +1099,7 @@ private fun CompanionApp(
                         },
                     )
             }
+            if (tab == Tab.VAN && availableUpdate == null) updatePanel()
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -2112,14 +2114,6 @@ private fun VanDtcTab(
     loggerSection: @Composable () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
-    updateStatus: String,
-    updateChecking: Boolean,
-    updateDownloading: Boolean,
-    updateProgress: Float,
-    availableUpdate: CompanionUpdateManifest?,
-    hasDownloadedApk: Boolean,
-    onCheckUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit,
     onImportGoodmilesBackup: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -2245,42 +2239,6 @@ private fun VanDtcTab(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Show more (${results.size - shownCount} remaining)")
-            }
-        }
-    }
-
-    SectionCard("App Updates", badge = "v${BuildConfig.VERSION_NAME}") {
-        Text(updateStatus, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (updateDownloading) {
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(progress = { updateProgress }, modifier = Modifier.fillMaxWidth())
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (availableUpdate != null) {
-                Button(
-                    onClick = onInstallUpdate,
-                    enabled = !updateDownloading,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (hasDownloadedApk) "Install ${availableUpdate.tag}" else "Download ${availableUpdate.tag}")
-                }
-            } else {
-                Button(
-                    onClick = onCheckUpdate,
-                    enabled = !updateChecking && !updateDownloading,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (updateChecking) "Checking…" else "Check for updates")
-                }
-            }
-            OutlinedButton(
-                onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_PAGE_URL))
-                    runCatching { context.startActivity(intent) }
-                },
-            ) {
-                Text("Releases")
             }
         }
     }
