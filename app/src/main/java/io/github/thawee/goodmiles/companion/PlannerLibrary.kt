@@ -24,6 +24,13 @@ internal data class PlannerTrip(
 ) {
     fun plan() = TripPlanCodec.decode(json)
     fun edit(plan: TripPlanModel) = copy(json = TripPlanCodec.encode(plan.copy(tripId = id)), dirty = true)
+
+    fun acknowledge(sent: PlannerTrip, accepted: TripPlanModel, nowMs: Long): PlannerTrip? {
+        if (id != sent.id || accepted.tripId != id || baseline != sent.baseline || synced != sent.synced) return null
+        val merged = reconcile(sent.plan(), plan(), accepted) ?: return null
+        return copy(json = TripPlanCodec.encode(merged), dirty = merged.content() != accepted.content(),
+            baseline = TripPlanCodec.encode(accepted), synced = nowMs)
+    }
 }
 
 @Dao
@@ -225,7 +232,12 @@ internal class PlannerLibrary private constructor(private val context: Context) 
                 val result = if (pushing) withContext(Dispatchers.IO) {
                     exchangeTrip(url, merged.copy(revision = other.revision), other.revision.takeUnless { legacy }).plan
                 } else other
-                if (url != target || row != active) return@launch
+                if (url != target) return@launch
+                if (row != active) {
+                    // Retain newer phone edits and the acknowledged baseline for the next retry.
+                    if (!legacy && pushing) active.acknowledge(row, result, System.currentTimeMillis())?.let(::update)
+                    return@launch
+                }
                 if (legacy && pushing) {
                     require(result.title == local.title && result.stops.map { it.name } == local.stops.map { it.name })
                 }
