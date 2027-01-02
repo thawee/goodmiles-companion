@@ -94,12 +94,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import androidx.compose.runtime.key
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -124,6 +126,7 @@ private val WarnAmber = Color(0xFFF59E0B)
 
 class MainActivity : ComponentActivity() {
     private val incomingShare = mutableStateOf<QueuedTripItem?>(null)
+    private val incomingPlaces = mutableStateOf<String?>(null)
     private val incomingCabinUrl = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,11 +135,13 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        handleIncoming(intent)
+        if (savedInstanceState == null) handleIncoming(intent)
         setContent {
             MaterialTheme(colorScheme = CompanionColors) {
                 CompanionApp(
                     sharedItem = incomingShare.value,
+                    sharedPlaces = incomingPlaces.value,
+                    onConsumePlaces = { incomingPlaces.value = null },
                     sharedCabinUrl = incomingCabinUrl.value,
                     onConsumeShare = { incomingShare.value = null },
                     onConsumeCabinUrl = { incomingCabinUrl.value = null },
@@ -167,7 +172,11 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-                // If user shared a local Cabin QR URL from their camera app, connect directly instead of queuing.
+                // Resolve suggestions before looking for URLs or coordinates inside them.
+                if (text.startsWith("{") && text.contains("\"goodmiles-places\"")) {
+                    incomingPlaces.value = text.take(250001)
+                    return
+                }
                 val localCabin = CompanionHelpers.extractLocalCabinUrl(text)
                 if (localCabin != null) {
                     incomingCabinUrl.value = localCabin
@@ -205,15 +214,18 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Tab(val label: String) {
-    CABIN("Cabin"),
-    LEVELER("Leveler"),
-    TRIP("Trip"),
-    VAN("Van & DTC"),
+    CABIN("Today"),
+    EXPLORE("Explore"),
+    TRIP("Trips"),
+    VAN("My Van"),
+    JOURNAL("Journal"),
 }
 
 @Composable
 private fun CompanionApp(
     sharedItem: QueuedTripItem?,
+    sharedPlaces: String?,
+    onConsumePlaces: () -> Unit,
     sharedCabinUrl: String?,
     onConsumeShare: () -> Unit,
     onConsumeCabinUrl: () -> Unit,
@@ -267,8 +279,21 @@ private fun CompanionApp(
     var connected by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(store.loadQueue()) }
     var syncingQueue by remember { mutableStateOf(false) }
-    var tripPlan by remember { mutableStateOf(store.loadTripPlan()) }
-    var tripDirty by remember { mutableStateOf(store.tripPlanDirty) }
+    val library = remember(context) { PlannerLibrary.get(context) }
+    LaunchedEffect(library) { library.load(store) }
+    if (library.rows.isEmpty()) {
+        Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center) {
+            if (library.problem) {
+                Text("Could not open your trips. Your saved data has been kept.")
+                Button(onClick = { library.load(store) }) { Text("Retry") }
+            } else Text("Opening your trips…")
+        }
+        return
+    }
+    val tripPlan = remember(library.current.json) { library.current.plan() }
+    val activePlan = remember(library.active.json) { library.active.plan() }
+    val tripDirty = library.active.dirty
+    var showLeveler by remember { mutableStateOf(false) }
     var goodmilesSummary by remember {
         mutableStateOf(store.loadGoodmilesBackup()?.let { runCatching { GoodmilesBackupParser.parse(it) }.getOrNull() })
     }
@@ -280,6 +305,7 @@ private fun CompanionApp(
     var pollTrigger by remember { mutableIntStateOf(0) }
     var syncingGoodmiles by remember { mutableStateOf(false) }
     val dashboardScroll = rememberScrollState()
+    LaunchedEffect(tab, tripPlan.tripId) { dashboardScroll.scrollTo(0) }
     var availableUpdate by remember { mutableStateOf<CompanionUpdateManifest?>(null) }
     var updateStatus by remember { mutableStateOf("v${BuildConfig.VERSION_NAME} (installed)") }
     var updateChecking by remember { mutableStateOf(false) }
@@ -304,9 +330,9 @@ private fun CompanionApp(
     var vanLogbook by remember { mutableStateOf(store.loadVanLogbook()) }
     var pushingVanEntries by remember { mutableStateOf(false) }
     var dieselPriceThb by remember { mutableDoubleStateOf(store.dieselPriceThb) }
-    var stopForecasts by remember { mutableStateOf<Map<Long, StopForecast>>(emptyMap()) }
+    var stopForecasts by remember(tripPlan.tripId, tripPlan.stops.map { it.id to (it.latitude to it.longitude) }) { mutableStateOf<Map<Long, StopForecast>>(emptyMap()) }
     var loadingForecasts by remember { mutableStateOf(false) }
-    var packingChecklist by remember { mutableStateOf(store.loadPackingChecklist()) }
+    val packingChecklist = PackingChecklistModel(tripPlan.packing, tripPlan.packed.toSet())
     var campsiteDiary by remember { mutableStateOf(store.loadCampsiteDiary()) }
     var editingDiaryEntry by remember { mutableStateOf<CampsiteDiaryEntry?>(null) }
 
@@ -477,6 +503,7 @@ private fun CompanionApp(
 
     fun applyCabinUrl(raw: String, feedback: String? = null) {
         val cleaned = CabinRemoteClient.normalizeBaseUrl(raw) ?: raw.trim()
+        library.pair(cleaned)
         urlInput = cleaned
         store.cabinUrl = cleaned
         showConnectionEditor = false
@@ -496,45 +523,29 @@ private fun CompanionApp(
 
     val discovered by remember(context) { discoverCabinFlow(context) }.collectAsStateWithLifecycle(emptyList())
 
-    LaunchedEffect(sharedCabinUrl) {
-        if (sharedCabinUrl != null) {
-            applyCabinUrl(sharedCabinUrl, "Connecting to shared Cabin URL…")
-            tab = Tab.CABIN
-            onConsumeCabinUrl()
-        }
+    if (sharedCabinUrl != null) {
+        AlertDialog(
+            onDismissRequest = onConsumeCabinUrl,
+            title = { Text("Connect to Cabin?") },
+            text = { Text("Use ${CompanionHelpers.shortHostLabel(sharedCabinUrl)} for Cabin status and controls? Only connect to your own van.") },
+            confirmButton = {
+                Button(onClick = {
+                    applyCabinUrl(sharedCabinUrl)
+                    tab = Tab.CABIN
+                    onConsumeCabinUrl()
+                }) { Text("Connect") }
+            },
+            dismissButton = { TextButton(onClick = onConsumeCabinUrl) { Text("Cancel") } },
+        )
     }
 
-    // Serialize writes so a slow older request cannot replace a newer plan on Cabin.
-    val tripWrites = remember { Mutex() }
-    suspend fun pushCurrentPlan(sent: TripPlanModel, target: String): RemoteResult? =
-        tripWrites.withLock {
-            if (sent != tripPlan || target != urlInput) return@withLock null
-            withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.pushTripPlan(target, sent) }.getOrNull() }
-        }
+    fun updateTripPlan(next: TripPlanModel, feedback: String? = null) {
+        library.edit(next)
+        if (feedback != null) toast(feedback)
+    }
 
-    fun updateTripPlan(
-        next: TripPlanModel,
-        pushIfConnected: Boolean = true,
-        feedback: String? = null,
-    ) {
-        tripPlan = next
-        store.saveTripPlan(next, dirty = true)
-        tripDirty = true
-        if (pushIfConnected && connected && urlInput.isNotBlank()) {
-            val target = urlInput
-            scope.launch {
-                val res = pushCurrentPlan(next, target)
-                if (tripPlan != next || target != urlInput) return@launch
-                val dirty = res?.ok != true
-                tripDirty = dirty
-                store.tripPlanDirty = dirty
-                if (feedback != null) {
-                    toast(if (!dirty) "$feedback · Synced to Cabin" else "$feedback · Saved on phone")
-                }
-            }
-        } else {
-            if (feedback != null) toast(feedback)
-        }
+    LaunchedEffect(sharedPlaces) {
+        if (sharedPlaces != null) tab = Tab.EXPLORE
     }
 
     LaunchedEffect(sharedItem) {
@@ -546,16 +557,22 @@ private fun CompanionApp(
                     explicitLat = sharedItem.latitude,
                     explicitLon = sharedItem.longitude,
                 )
-            updateTripPlan(updated, pushIfConnected = true, feedback = "Added \"${sharedItem.name}\" to Trip Plan")
+            updateTripPlan(updated, feedback = "Added \"${sharedItem.name}\" to Trip Plan")
             tab = Tab.TRIP
             onConsumeShare()
         }
     }
-
-    // Auto-pick discovered van when URL is empty
-    LaunchedEffect(discovered) {
-        if (urlInput.isBlank() && discovered.isNotEmpty()) {
-            applyCabinUrl(discovered.first().url, "Found ${discovered.first().name} on Wi-Fi")
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, urlInput, connected, library.active, library.saved, library.trusted) {
+        library.pair(urlInput)
+        if (connected && library.saved && library.trusted) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                delay(650L)
+                while (true) {
+                    library.sync(urlInput)
+                    delay(10_000L)
+                }
+            }
         }
     }
 
@@ -567,7 +584,7 @@ private fun CompanionApp(
         }
         PhoneDiagnostics.tracker.connecting(SystemClock.elapsedRealtime())
         while (true) {
-            val health = PhoneDiagnostics.counts(vanLogbook.pendingSyncCount + queue.size + (if (tripDirty) 1 else 0), failedWrites.size)
+            val health = PhoneDiagnostics.counts(vanLogbook.pendingSyncCount + queue.size + (if (library.active.dirty) 1 else 0), failedWrites.size)
             val started = SystemClock.elapsedRealtime()
             val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchStatusWithRaw(base, health) }.getOrNull() }
             PhoneDiagnostics.tracker.statusResult(fetched != null, started, SystemClock.elapsedRealtime())
@@ -596,17 +613,11 @@ private fun CompanionApp(
                         store.saveParked(p)
                     }
                 }
-                parsed.trip?.let { remoteTrip ->
-                    val merged = TripPlanCodec.mergeLiveCabinPlan(tripPlan, remoteTrip, tripDirty)
-                    if (merged != tripPlan) {
-                        tripPlan = merged
-                        store.saveTripPlan(merged)
-                    }
-                }
+
             } else {
                 connected = false
             }
-            delay(if (tab == Tab.LEVELER) 400L else 1500L)
+            delay(if (tab == Tab.CABIN && showLeveler) 400L else 1500L)
         }
     }
 
@@ -703,7 +714,8 @@ private fun CompanionApp(
                             ) {
                                 when (t) {
                                     Tab.CABIN -> CabinTabIcon()
-                                    Tab.LEVELER -> LevelerTabIcon()
+                                    Tab.EXPLORE -> LevelerTabIcon()
+                                    Tab.JOURNAL -> JournalTabIcon()
                                     Tab.TRIP -> TripTabIcon()
                                     Tab.VAN -> VanTabIcon()
                                 }
@@ -800,6 +812,18 @@ private fun CompanionApp(
                 }
             }
 
+            if (library.problem) {
+                SectionCard("Trip changes haven’t been saved") {
+                    Button(onClick = library::retry) { Text("Retry save") }
+                }
+            }
+            if (tab == Tab.CABIN) {
+                PlannerToday(activePlan, library, connected, onTrips = {
+                    library.selected = library.active.id
+                    tab = Tab.TRIP
+                }, onLevel = { showLeveler = !showLeveler })
+                if (showLeveler) LevelerTab(remoteLevel = status?.level, connected = connected)
+            }
             if (tab == Tab.CABIN && (urlInput.isNotBlank() || savedBleDevices.isNotEmpty() || vanLogbook.pendingSyncCount > 0 || tripDirty || queue.isNotEmpty())) {
                 SectionCard("Today") {
                     if (urlInput.isNotBlank()) {
@@ -816,7 +840,6 @@ private fun CompanionApp(
                     Text(pendingSummary(vanLogbook.pendingSyncCount, queue.size, tripDirty), fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { tab = Tab.VAN }) { Text("Log fuel") }
-                        OutlinedButton(onClick = { tab = Tab.TRIP }) { Text("Open trip") }
                     }
                 }
             }
@@ -880,8 +903,7 @@ private fun CompanionApp(
                             toast("Retrying head-unit connection…")
                         },
                         status = status,
-                        tripPlan = tripPlan,
-                        onOpenTripTab = { tab = Tab.TRIP },
+
                         parked = status?.parked ?: lastParked,
                         hasNotificationPermission = hasNotificationPermission,
                         onRequestNotifications = ::requestAlerts,
@@ -952,195 +974,173 @@ private fun CompanionApp(
                             )
                         },
                     )
-                Tab.LEVELER -> LevelerTab(remoteLevel = status?.level, connected = connected)
-                Tab.TRIP ->
-                    TripSyncTab(
-                        connected = connected,
-                        urlInput = urlInput,
-                        tripPlan = tripPlan,
-                        tripDirty = tripDirty,
-                        onUpdateTripPlan = { next, msg -> updateTripPlan(next, pushIfConnected = true, feedback = msg) },
-                        onPushTripPlan = {
-                            val sent = tripPlan
-                            val target = urlInput
-                            scope.launch {
-                                val res = pushCurrentPlan(sent, target)
-                                if (tripPlan != sent || target != urlInput) return@launch
-                                if (res?.ok == true) {
-                                    tripDirty = false
-                                    store.tripPlanDirty = false
-                                    toast(res.message)
-                                } else {
-                                    toast("Could not sync Trip Plan — check Cabin Wi-Fi connection")
-                                }
-                            }
-                        },
-                        onPullTripPlan = {
-                            if (tripDirty) toast("Sync your phone trip changes before pulling from Cabin.")
-                            else scope.launch {
-                                val before = tripPlan
-                                val target = urlInput
-                                val fetched = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchTripPlan(target) }.getOrNull() }
-                                if (before != tripPlan || target != urlInput) return@launch
-                                if (fetched != null && fetched.stops.isNotEmpty()) {
-                                    tripPlan = fetched
-                                    tripDirty = false
-                                    store.saveTripPlan(fetched)
-                                    store.tripPlanDirty = false
-                                    toast("Pulled \"${fetched.title}\" (${fetched.visitedStops.size}/${fetched.stops.size} visited)")
-                                } else {
-                                    toast("No active Trip Plan on Cabin yet")
-                                }
-                            }
-                        },
-                        queue = queue,
-                        hasCampBackup = hasCampBackup,
-                        onAddQueue = { item ->
-                            queue = queue + item
-                            store.saveQueue(queue)
-                            toast("Added \"${item.name}\" to queue")
-                        },
-                        onRemoveQueue = { id ->
-                            queue = queue.filterNot { it.id == id }
-                            store.saveQueue(queue)
-                        },
-                        onSyncQueue = {
-                            if (!syncingQueue && connected) scope.launch {
-                                syncingQueue = true
-                                val submitted = queue.toList()
-                                val target = urlInput
-                                val confirmed = mutableSetOf<QueuedTripItem>()
-                                try {
-                                    for (item in submitted) {
-                                        val result = withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                when {
-                                                    item.url != null -> CabinRemoteClient.sendLink(target, item.name, item.url)
-                                                    item.latitude != null && item.longitude != null -> CabinRemoteClient.sendSpot(target, item.name, item.latitude, item.longitude)
-                                                    else -> RemoteResult(false, "Invalid item")
-                                                }
-                                            }.getOrNull()
-                                        }
-                                        if (result?.ok == true) confirmed.add(item)
-                                    }
-                                    queue = removeConfirmedQueueItems(queue, confirmed)
-                                    store.saveQueue(queue)
-                                    toast("Synced ${confirmed.size} item(s) to Cabin")
-                                } finally {
-                                    syncingQueue = false
-                                }
-                            }
-                        },
-                        onPullBackup = {
-                            scope.launch {
-                                val json = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchBackup(urlInput) }.getOrNull() }
-                                if (json != null) {
-                                    store.saveCampBackup(json)
-                                    hasCampBackup = true
-                                    mergeImportedBleDevices(DirectBleProtocols.importDevicesFromCampBackup(json))
-                                    toast("Saved latest Camp backup & BLE devices on phone")
-                                } else {
-                                    toast("Could not download Camp backup")
-                                }
-                            }
-                        },
-                        onRestoreBackup = {
-                            scope.launch {
-                                val saved = store.loadCampBackup()
-                                if (saved == null) {
-                                    toast("No Camp backup saved on phone yet")
-                                    return@launch
-                                }
-                                val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.uploadBackup(urlInput, saved) }.getOrNull() }
-                                toast(res?.message ?: "Restore failed")
-                            }
-                        },
-                        onUploadPlaces = { bytes ->
-                            scope.launch {
-                                val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.uploadPlaces(urlInput, bytes) }.getOrNull() }
-                                toast(res?.message ?: "Upload failed")
-                            }
-                        },
-                        onRateVisitedStop = { stop ->
-                            val visitDate = java.time.Instant.ofEpochMilli(stop.visitedAtMs ?: System.currentTimeMillis())
-                                .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
-                            val existing = campsiteDiary.firstOrNull { it.linkedStopId == stop.id && it.date == visitDate }
+                Tab.EXPLORE -> PlacesExplore(tripPlan, ::updateTripPlan, sharedPlaces, onConsumePlaces)
+                Tab.JOURNAL -> {
+                    TripPicker(library)
+                    TripSummary(library.current, tripPlan, vanLogbook)
+                    PlacesJournal(tripPlan, ::updateTripPlan)
+                    CampsiteDiaryCard(
+                        entries = campsiteDiary,
+                        onAddBlank = {
                             editingDiaryEntry =
-                                existing
-                                    ?: CampsiteDiaryEntry(
-                                        id = System.currentTimeMillis(),
-                                        name = stop.name,
-                                        date = visitDate,
-                                        rating = 5,
-                                        latitude = stop.latitude,
-                                        longitude = stop.longitude,
-                                        linkedStopId = stop.id,
-                                    )
+                                CampsiteDiaryEntry(
+                                    id = System.currentTimeMillis(),
+                                    name = "",
+                                    date = java.time.LocalDate.now().toString(),
+                                    rating = 5,
+                                )
                         },
-                        forecastSection = {
-                            TripPreparationCard(
-                                tripPlan, status?.parked ?: lastParked, effectiveVehicleSummary,
-                                if (connected) status?.goodmiles else null, packingChecklist, tripDirty, dieselPriceThb,
-                            )
-                            TripForecastAndDieselCard(
-                                tripPlan = tripPlan,
-                                parkedPin = status?.parked ?: lastParked,
-                                vehicleSummary = effectiveVehicleSummary,
-                                dieselPriceThb = dieselPriceThb,
-                                onDieselPriceChange = { p ->
-                                    dieselPriceThb = p
-                                    store.dieselPriceThb = p
-                                },
-                                forecasts = stopForecasts,
-                                loadingForecasts = loadingForecasts,
-                                onFetchForecasts = {
-                                    if (loadingForecasts) return@TripForecastAndDieselCard
-                                    val targets = tripPlan.stops.filter { !it.skipped && it.hasCoordinates }.take(10)
-                                    if (targets.isEmpty()) return@TripForecastAndDieselCard
-                                    loadingForecasts = true
-                                    scope.launch {
-                                        val loaded =
-                                            withContext(Dispatchers.IO) {
-                                                targets.mapNotNull { s -> TripForecaster.fetchStopForecast(s)?.let { s.id to it } }.toMap()
-                                            }
-                                        loadingForecasts = false
-                                        if (loaded.isNotEmpty()) {
-                                            stopForecasts = stopForecasts + loaded
-                                            toast("Updated overnight weather & PM2.5 for ${loaded.size} stop(s)")
-                                        } else {
-                                            toast("Could not fetch forecast — check mobile internet")
-                                        }
-                                    }
-                                },
-                            )
-                        },
-                        notebookSection = {
-                            HomePackingChecklistCard(
-                                packing = packingChecklist,
-                                onUpdate = { next ->
-                                    packingChecklist = next
-                                    store.savePackingChecklist(next)
-                                },
-                            )
-                            CampsiteDiaryCard(
-                                entries = campsiteDiary,
-                                onAddBlank = {
-                                    editingDiaryEntry =
-                                        CampsiteDiaryEntry(
-                                            id = System.currentTimeMillis(),
-                                            name = "",
-                                            date = java.time.LocalDate.now().toString(),
-                                            rating = 5,
-                                        )
-                                },
-                                onEditEntry = { editingDiaryEntry = it },
-                                onDeleteEntry = { id ->
-                                    campsiteDiary = campsiteDiary.filterNot { it.id == id }
-                                    store.saveCampsiteDiary(campsiteDiary)
-                                },
-                            )
+                        onEditEntry = { editingDiaryEntry = it },
+                        onDeleteEntry = { id ->
+                            campsiteDiary = campsiteDiary.filterNot { it.id == id }
+                            store.saveCampsiteDiary(campsiteDiary)
                         },
                     )
+                }
+                Tab.TRIP -> {
+                    TripPicker(library)
+                    if (library.current == library.active) PlannerConnection(library, urlInput, connected)
+                    key(tripPlan.tripId) {
+                        TripSyncTab(
+                            connected = connected,
+                            urlInput = urlInput,
+                            tripPlan = tripPlan,
+                            budgetSection = { TripBudget(library, tripPlan, vanLogbook, TripForecaster.estimateRouteDiesel(tripPlan, status?.parked ?: lastParked, effectiveVehicleSummary, dieselPriceThb)) },
+                            onUpdateTripPlan = { next, msg -> updateTripPlan(next, feedback = msg) },
+
+                            queue = queue,
+                            hasCampBackup = hasCampBackup,
+                            onAddQueue = { item ->
+                                queue = queue + item
+                                store.saveQueue(queue)
+                                toast("Added \"${item.name}\" to queue")
+                            },
+                            onRemoveQueue = { id ->
+                                queue = queue.filterNot { it.id == id }
+                                store.saveQueue(queue)
+                            },
+                            onSyncQueue = {
+                                if (!syncingQueue && connected) scope.launch {
+                                    syncingQueue = true
+                                    val submitted = queue.toList()
+                                    val target = urlInput
+                                    val confirmed = mutableSetOf<QueuedTripItem>()
+                                    try {
+                                        for (item in submitted) {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    when {
+                                                        item.url != null -> CabinRemoteClient.sendLink(target, item.name, item.url)
+                                                        item.latitude != null && item.longitude != null -> CabinRemoteClient.sendSpot(target, item.name, item.latitude, item.longitude)
+                                                        else -> RemoteResult(false, "Invalid item")
+                                                    }
+                                                }.getOrNull()
+                                            }
+                                            if (result?.ok == true) confirmed.add(item)
+                                        }
+                                        queue = removeConfirmedQueueItems(queue, confirmed)
+                                        store.saveQueue(queue)
+                                        toast("Synced ${confirmed.size} item(s) to Cabin")
+                                    } finally {
+                                        syncingQueue = false
+                                    }
+                                }
+                            },
+                            onPullBackup = {
+                                scope.launch {
+                                    val json = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.fetchBackup(urlInput) }.getOrNull() }
+                                    if (json != null) {
+                                        store.saveCampBackup(json)
+                                        hasCampBackup = true
+                                        mergeImportedBleDevices(DirectBleProtocols.importDevicesFromCampBackup(json))
+                                        toast("Saved latest Camp backup & BLE devices on phone")
+                                    } else {
+                                        toast("Could not download Camp backup")
+                                    }
+                                }
+                            },
+                            onRestoreBackup = {
+                                scope.launch {
+                                    val saved = store.loadCampBackup()
+                                    if (saved == null) {
+                                        toast("No Camp backup saved on phone yet")
+                                        return@launch
+                                    }
+                                    val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.uploadBackup(urlInput, saved) }.getOrNull() }
+                                    toast(res?.message ?: "Restore failed")
+                                }
+                            },
+                            onUploadPlaces = { bytes ->
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) { runCatching { CabinRemoteClient.uploadPlaces(urlInput, bytes) }.getOrNull() }
+                                    toast(res?.message ?: "Upload failed")
+                                }
+                            },
+                            onRateVisitedStop = { stop ->
+                                val visitDate = java.time.Instant.ofEpochMilli(stop.visitedAtMs ?: System.currentTimeMillis())
+                                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+                                val existing = campsiteDiary.firstOrNull { it.linkedStopId == stop.id && it.date == visitDate }
+                                editingDiaryEntry =
+                                    existing
+                                        ?: CampsiteDiaryEntry(
+                                            id = System.currentTimeMillis(),
+                                            name = stop.name,
+                                            date = visitDate,
+                                            rating = 5,
+                                            latitude = stop.latitude,
+                                            longitude = stop.longitude,
+                                            linkedStopId = stop.id,
+                                        )
+                            },
+                            forecastSection = {
+                                TripForecastAndDieselCard(
+                                    tripPlan = tripPlan,
+                                    parkedPin = status?.parked ?: lastParked,
+                                    vehicleSummary = effectiveVehicleSummary,
+                                    dieselPriceThb = dieselPriceThb,
+                                    onDieselPriceChange = { p ->
+                                        dieselPriceThb = p
+                                        store.dieselPriceThb = p
+                                    },
+                                    forecasts = stopForecasts,
+                                    loadingForecasts = loadingForecasts,
+                                    onFetchForecasts = {
+                                        if (loadingForecasts) return@TripForecastAndDieselCard
+                                        val targets = tripPlan.stops.filter { !it.skipped && it.hasCoordinates }.take(10)
+                                        if (targets.isEmpty()) return@TripForecastAndDieselCard
+                                        loadingForecasts = true
+                                        scope.launch {
+                                            val loaded =
+                                                withContext(Dispatchers.IO) {
+                                                    targets.mapNotNull { s -> TripForecaster.fetchStopForecast(s)?.let { s.id to it } }.toMap()
+                                                }
+                                            loadingForecasts = false
+                                            if (loaded.isNotEmpty()) {
+                                                stopForecasts = stopForecasts + loaded
+                                                toast("Updated overnight weather & PM2.5 for ${loaded.size} stop(s)")
+                                            } else {
+                                                toast("Could not fetch forecast — check mobile internet")
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                            notebookSection = {
+                                HomePackingChecklistCard(
+                                    packing = packingChecklist,
+                                    onUpdate = { next ->
+                                        updateTripPlan(tripPlan.copy(packing = next.items,
+                                            packed = next.items.filter { it in next.packed }, updatedAtMs = System.currentTimeMillis()))
+                                    },
+                                )
+                                TripPreparationCard(
+                                    tripPlan, status?.parked ?: lastParked, effectiveVehicleSummary,
+                                    if (connected) status?.goodmiles else null, packingChecklist, library.current == library.active && tripDirty, dieselPriceThb, stopForecasts,
+                                )
+                            },
+                        )
+                    }
+                }
                 Tab.VAN ->
                     VanDtcTab(
                         summary = effectiveVehicleSummary,
@@ -1304,8 +1304,7 @@ private fun CabinTab(
     onToggleEditor: () -> Unit,
     onRetryNow: () -> Unit,
     status: CabinStatus?,
-    tripPlan: TripPlanModel,
-    onOpenTripTab: () -> Unit,
+
     parked: ParkedRemote?,
     hasNotificationPermission: Boolean,
     onRequestNotifications: () -> Unit,
@@ -1554,35 +1553,6 @@ private fun CabinTab(
         }
     }
 
-    if (tripPlan.stops.isNotEmpty()) {
-        val visitedCount = tripPlan.visitedStops.size
-        val totalCount = tripPlan.stops.size
-        val next = tripPlan.nextStop
-        SectionCard(
-            title = "Trip Progress · ${tripPlan.title}",
-            badge = "$visitedCount / $totalCount VISITED",
-        ) {
-            LinearProgressIndicator(
-                progress = { visitedCount.toFloat() / totalCount.toFloat() },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            if (next != null) {
-                val idx = tripPlan.stops.indexOfFirst { it.id == next.id } + 1
-                Text("Next (#$idx): ${next.name}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                val meta = listOfNotNull(next.dayLabel, next.note).joinToString(" · ")
-                if (meta.isNotEmpty()) {
-                    Text(meta, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                Text("All planned stops visited!", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = OkGreen)
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenTripTab, modifier = Modifier.fillMaxWidth()) {
-                Text("View Visited & Upcoming Stops")
-            }
-        }
-    }
 
     parked?.let { pin ->
         SectionCard("Where I Parked", badge = CompanionHelpers.relativeTimeLabel(pin.savedAtMs)) {
@@ -1833,10 +1803,9 @@ private fun TripSyncTab(
     connected: Boolean,
     urlInput: String,
     tripPlan: TripPlanModel,
-    tripDirty: Boolean,
+    budgetSection: @Composable () -> Unit,
     onUpdateTripPlan: (TripPlanModel, String?) -> Unit,
-    onPushTripPlan: () -> Unit,
-    onPullTripPlan: () -> Unit,
+
     queue: List<QueuedTripItem>,
     hasCampBackup: Boolean,
     onAddQueue: (QueuedTripItem) -> Unit,
@@ -1850,7 +1819,8 @@ private fun TripSyncTab(
     notebookSection: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    var draftTitle by remember(tripPlan.title) { mutableStateOf(tripPlan.title) }
+    var panel by remember { mutableStateOf("Route") }
+    var stopKind by remember { mutableStateOf("place") }
     var stopName by remember { mutableStateOf("") }
     var stopDay by remember { mutableStateOf("") }
     var stopNote by remember { mutableStateOf("") }
@@ -1860,14 +1830,14 @@ private fun TripSyncTab(
     var confirmRestore by remember { mutableStateOf(false) }
 
     val detectedCoords = remember(stopLocation) { TripPlanCodec.extractCoordinates(stopLocation) }
-    val indexById = remember(tripPlan.stops) { tripPlan.stops.mapIndexed { i, s -> s.id to (i + 1) }.toMap() }
+
 
     fun openStopInMaps(stop: TripStopModel) {
         val uri =
             when {
                 stop.hasCoordinates ->
                     Uri.parse("geo:${stop.latitude},${stop.longitude}?q=${stop.latitude},${stop.longitude}(${Uri.encode(stop.name)})")
-                !stop.url.isNullOrBlank() -> Uri.parse(stop.url)
+                stop.url != null && Uri.parse(stop.url).scheme in setOf("https", "http") -> Uri.parse(stop.url)
                 else -> Uri.parse("geo:0,0?q=${Uri.encode(stop.name)}")
             }
         val opened = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }.isSuccess
@@ -1887,7 +1857,9 @@ private fun TripSyncTab(
                 val next =
                     tripPlan.copy(
                         updatedAtMs = System.currentTimeMillis(),
-                        stops = tripPlan.stops + imported,
+                        stops = tripPlan.stops + imported.mapIndexed { index, stop ->
+                            stop.copy(id = maxOf(System.currentTimeMillis(), (tripPlan.stops.maxOfOrNull { it.id } ?: 0L) + 1L) + index)
+                        },
                     )
                 onUpdateTripPlan(next, "Imported ${imported.size} stop(s) into Trip Plan")
             }
@@ -1901,274 +1873,94 @@ private fun TripSyncTab(
         }
 
     val totalStops = tripPlan.stops.size
-    val visitedCount = tripPlan.visitedStops.size
-    val progressPct = if (totalStops > 0) ((visitedCount * 100f) / totalStops).roundToInt() else 0
-
-    SectionCard(
-        title = "Road-Trip Plan & Live GPS Progress",
-        badge = if (connected && !tripDirty) "LIVE" else if (tripDirty) "NEEDS SYNC" else "OFFLINE",
-    ) {
-        Text(
-            "Plan ordered stops here or share pins from Google Maps. Goodmiles Cabin auto-marks GPS stops as Visited when your van arrives.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 13.sp,
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = draftTitle,
-                onValueChange = { draftTitle = it },
-                label = { Text("Trip name") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            if (draftTitle.trim() != tripPlan.title && draftTitle.isNotBlank()) {
-                Button(onClick = { onUpdateTripPlan(tripPlan.withTitle(draftTitle.trim()), "Renamed trip") }) {
-                    Text("Save")
-                }
-            }
+    PlannerChips(listOf("Route", "Add", "Budget", "Weather", "Packing", "Transfer"), panel) { panel = it }
+    when (panel) {
+        "Route" -> {
+            PlannerItinerary(tripPlan, onUpdateTripPlan, ::openStopInMaps, onRateVisitedStop) { panel = "Add" }
+            return
         }
-
-        if (totalStops > 0) {
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("$visitedCount of $totalStops visited ($progressPct%)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                if (tripPlan.skippedStops.isNotEmpty()) {
-                    Text("${tripPlan.skippedStops.size} skipped", fontSize = 12.sp, color = WarnAmber)
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(
-                progress = { visitedCount.toFloat() / totalStops.toFloat() },
+        "Budget" -> { budgetSection(); return }
+        "Weather" -> { forecastSection(); return }
+        "Packing" -> { notebookSection(); return }
+    }
+    if (panel == "Add") {
+        SectionCard("Add a stop") {
+            PlannerChips(PlacesKinds, stopKind) { stopKind = it }
+            OutlinedTextField(
+                value = stopName,
+                onValueChange = { stopName = it },
+                label = { Text("Place / campsite name (e.g. Doi Inthanon)") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = stopDay,
+                    onValueChange = { stopDay = it },
+                    label = { Text("Day (e.g. Day 2)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.45f),
+                )
+                OutlinedTextField(
+                    value = stopNote,
+                    onValueChange = { stopNote = it },
+                    label = { Text("Note (camp, fuel…)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.55f),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = stopLocation,
+                onValueChange = { stopLocation = it },
+                label = { Text("lat, lon or Google Maps link (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (detectedCoords != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "✓ GPS coordinates (${"%.4f".format(detectedCoords.first)}, ${"%.4f".format(detectedCoords.second)}) — Cabin will auto-mark visited on arrival",
+                    fontSize = 12.sp,
+                    color = OkGreen,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Button(
-                onClick = onPushTripPlan,
-                enabled = connected && totalStops > 0,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (tripDirty) "Sync Plan to Cabin *" else "Sync to Cabin")
-            }
-            OutlinedButton(
-                onClick = onPullTripPlan,
-                enabled = connected,
-            ) {
-                Text("Pull Cabin")
-            }
-        }
-
-        val nextStop = tripPlan.nextStop
-        if (nextStop != null) {
-            val stopNum = indexById[nextStop.id] ?: 1
-            Spacer(Modifier.height(12.dp))
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                        .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("NEXT STOP · #$stopNum", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                    Text(
-                        if (nextStop.hasCoordinates) "GPS Auto-Arrive" else "Manual check",
-                        fontSize = 11.sp,
-                        color = if (nextStop.hasCoordinates) OkGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(nextStop.name, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                val meta = listOfNotNull(nextStop.dayLabel, nextStop.note).joinToString(" · ")
-                if (meta.isNotEmpty()) {
-                    Text(meta, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { openStopInMaps(nextStop) }, modifier = Modifier.weight(1f)) {
-                        Text("Maps")
-                    }
-                    OutlinedButton(
-                        onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(nextStop.id, visited = true), "Marked ${nextStop.name} visited") },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Visited")
-                    }
-                    if (tripPlan.upcomingAfterNext.isNotEmpty()) {
-                        TextButton(onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(nextStop.id, skipped = true), "Skipped ${nextStop.name}") }) {
-                            Text("Skip")
-                        }
-                    }
-                }
-            }
-        } else if (totalStops > 0) {
-            Spacer(Modifier.height(10.dp))
-            Text("All planned stops visited!", color = OkGreen, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
-
-        if (tripPlan.upcomingAfterNext.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text("UPCOMING STOPS (${tripPlan.upcomingAfterNext.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
-            tripPlan.upcomingAfterNext.forEach { stop ->
-                val stopNum = indexById[stop.id] ?: 1
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(10.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("#$stopNum ${stop.name}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            val meta =
-                                listOfNotNull(
-                                    stop.dayLabel,
-                                    stop.note,
-                                    if (stop.hasCoordinates) "GPS" else null,
-                                ).joinToString(" · ")
-                            if (meta.isNotEmpty()) {
-                                Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            TextButton(onClick = { onUpdateTripPlan(tripPlan.moveStop(stop.id, -1), null) }) { Text("↑") }
-                            TextButton(onClick = { onUpdateTripPlan(tripPlan.moveStop(stop.id, +1), null) }) { Text("↓") }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { openStopInMaps(stop) }) { Text("Maps") }
-                        TextButton(onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(stop.id, visited = true), "Marked ${stop.name} visited") }) {
-                            Text("Mark visited")
-                        }
-                        TextButton(onClick = { onUpdateTripPlan(tripPlan.removeStop(stop.id), "Removed ${stop.name}") }) {
-                            Text("Remove", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (tripPlan.visitedStops.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text("ALREADY VISITED (${tripPlan.visitedStops.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OkGreen)
-            Spacer(Modifier.height(4.dp))
-            tripPlan.visitedStops.forEach { stop ->
-                val stopNum = indexById[stop.id] ?: 1
-                val whenVisited = stop.visitedAtMs?.let(TripPlanCodec::formatVisitedTimestamp) ?: "Visited"
-                val source = if (stop.visitedByGps) "Auto GPS" else "Checked"
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("✓ #$stopNum ${stop.name}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OkGreen)
-                        val meta = listOfNotNull(stop.dayLabel, whenVisited, source).joinToString(" · ")
-                        Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(onClick = { onRateVisitedStop(stop) }) {
-                        Text("Diary ★", fontSize = 12.sp, color = WarnAmber)
-                    }
-                    TextButton(onClick = { onUpdateTripPlan(tripPlan.updateStopStatus(stop.id, visited = false), null) }) {
-                        Text("Undo", fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        if (visitedCount > 0 || tripPlan.skippedStops.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = { onUpdateTripPlan(tripPlan.resetProgress(), "Reset trip progress") },
+                onClick = {
+                    val updated =
+                        tripPlan.addStop(
+                            name = stopName,
+                            dayLabel = stopDay,
+                            note = stopNote,
+                            coordsOrUrl = stopLocation,
+                            kind = stopKind,
+                        )
+                    onUpdateTripPlan(updated, "Added stop to Trip Plan")
+                    stopName = ""
+                    stopDay = ""
+                    stopNote = ""
+                    stopLocation = ""
+                    stopKind = "place"
+                    panel = "Route"
+                },
+                enabled = stopName.isNotBlank() || detectedCoords != null,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Reset Visited Progress")
+                Text("Add Stop (#${totalStops + 1})")
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = { pickTripGpx.launch(arrayOf("*/*")) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Import GPX / KML Waypoints as Trip Stops")
             }
         }
+
+        return
     }
-
-    forecastSection()
-
-    SectionCard("Add Stop to Trip Plan") {
-        OutlinedTextField(
-            value = stopName,
-            onValueChange = { stopName = it },
-            label = { Text("Place / campsite name (e.g. Doi Inthanon)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = stopDay,
-                onValueChange = { stopDay = it },
-                label = { Text("Day (e.g. Day 2)") },
-                singleLine = true,
-                modifier = Modifier.weight(0.45f),
-            )
-            OutlinedTextField(
-                value = stopNote,
-                onValueChange = { stopNote = it },
-                label = { Text("Note (camp, fuel…)") },
-                singleLine = true,
-                modifier = Modifier.weight(0.55f),
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
-            value = stopLocation,
-            onValueChange = { stopLocation = it },
-            label = { Text("lat, lon or Google Maps link (optional)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (detectedCoords != null) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "✓ GPS coordinates (${"%.4f".format(detectedCoords.first)}, ${"%.4f".format(detectedCoords.second)}) — Cabin will auto-mark visited on arrival",
-                fontSize = 12.sp,
-                color = OkGreen,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                val updated =
-                    tripPlan.addStop(
-                        name = stopName,
-                        dayLabel = stopDay,
-                        note = stopNote,
-                        coordsOrUrl = stopLocation,
-                    )
-                onUpdateTripPlan(updated, "Added stop to Trip Plan")
-                stopName = ""
-                stopDay = ""
-                stopNote = ""
-                stopLocation = ""
-            },
-            enabled = stopName.isNotBlank() || detectedCoords != null,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Add Stop (#${totalStops + 1})")
-        }
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(
-            onClick = { pickTripGpx.launch(arrayOf("*/*")) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Import GPX / KML Waypoints as Trip Stops")
-        }
-    }
-
-    notebookSection()
 
     SectionCard("Camp Map Links (Couch Queue)") {
         Text("Share any Google Maps pin to Goodmiles Companion or add a link below, then push to your van in one tap.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
@@ -2409,7 +2201,7 @@ private fun VanDtcTab(
 }
 
 @Composable
-private fun SectionCard(
+internal fun SectionCard(
     title: String,
     badge: String? = null,
     content: @Composable ColumnScope.() -> Unit,

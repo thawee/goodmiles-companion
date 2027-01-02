@@ -6,11 +6,9 @@
 
 [![Build & Release](https://github.com/thawee/goodmiles-companion/actions/workflows/release.yml/badge.svg)](https://github.com/thawee/goodmiles-companion/actions/workflows/release.yml) [![Download APK](https://img.shields.io/badge/Download-Latest_APK-2a5db0?logo=android&logoColor=white)](https://github.com/thawee/goodmiles-companion/releases/latest) [![Hardware & Tech](https://img.shields.io/badge/Tech_%26_Protocol-TECHNICAL.md-475569)](TECHNICAL.md) [![Android 10+](https://img.shields.io/badge/Android-10%2B_(API_29)-3DDC84?logo=android&logoColor=white)](TECHNICAL.md)
 
-*Built for [**Goodmiles Cabin**](https://github.com/thawee/goodmiles-cabin) (head-unit launcher) and [**Goodmiles**](https://github.com/thawee/Goodmiles) (OBD2 & maintenance dashboard) — 100% local, zero cloud, zero ads.*
+*Built for [**Goodmiles Cabin**](https://github.com/thawee/goodmiles-cabin) (head-unit launcher) and [**Goodmiles**](https://github.com/thawee/Goodmiles) (OBD2 & maintenance dashboard) — trip sync runs over local Wi-Fi.*
 
 </div>
-
-[![Goodmiles Companion overview: 4 phone tabs for live Cabin monitoring, outside-the-van leveler, couch trip planning with Google Maps Share Sheet and GPX/KML sync, and offline OBD2/diesel DTC guide](infographic/goodmiles-companion-features.png)](TECHNICAL.md)
 
 ---
 
@@ -27,18 +25,25 @@
    adb -s "$PHONE" push phone-records.json /sdcard/Download/
    ```
 
-2. Install the signed **Goodmiles Companion 2** APK. Open **Cabin → Restore phone backup before pairing**. Select `phone-records.json` in Downloads. Restore requires an empty installation and does not merge records.
+2. Install the signed **Goodmiles Companion 2** APK. Open **Today → Restore phone backup before pairing**. Select `phone-records.json` in Downloads. Restore requires an empty installation and does not merge records.
 3. Compare trip stops and unsynced changes, the fuel/service/expense logbook, checklist, campsite diary, saved sensors, parked location, diesel price, water usage setting and last overnight report. Re-pair Cabin and download fresh Cabin and Goodmiles snapshots. Grant permissions and enable overnight watch again. Use only one copy to sync.
-4. Store the verified backup privately, remove the transfer file from Downloads and turn off USB debugging. Future exports are under **Van & DTC → Phone records → Save phone backup**.
+4. Store the verified backup privately, remove the transfer file from Downloads and turn off USB debugging. Future exports are under **My Van → Phone records → Save phone backup**.
 
 The JSON file is **unencrypted** and can contain locations and Bluetooth addresses. Pairing URLs, cached remote backups/status and active watch state are excluded. The size limit is 8 MiB. The USB helper needs a debuggable 1.x build. If access fails or a record is damaged, leave the original installation intact. Never clear its storage to fix an update.
 
-## What it does
+## Plan a camping trip in Companion 2.1
 
-- **Ignition-Off Direct BLE Camp Watch & Live Cabin Monitor (`Cabin` tab):** When the head unit is on, auto-discovers Goodmiles Cabin over Wi-Fi/hotspot (`_goodmiles-cabin._tcp.`) for live **Goodmiles OBD** telemetry, **coffee-break reminders**, **Tonight weather & PM2.5**, **camp devices**, and **Before Leaving** ticks. When you turn off the van's ignition at camp and the head unit powers down, **Ignition-Off Direct BLE Watch** reads your **24V JK BMS battery**, **BLE `1234` compressor fridge**, and **BTHome v2 temperature/water/12V shunt sensors** directly on your phone — yielding BLE back automatically when the head unit restarts. Turn on **Watch tonight** before you sleep: it keeps watching while the phone is locked and rings at alarm volume if a device warns or sends nothing for 15 minutes. Use **Test alarm** first, allow all-night battery use, and keep the phone near the van and on its charger. It is a convenience, not a safety alarm.
-- **Outside-the-Van Leveler (`Leveler` tab):** Streams live calibrated pitch° & roll° from your head unit's tilt sensor at 2.5 Hz so you can stand outside beside the tires placing wheel leveling blocks. Automatically falls back to your phone's own tilt sensor (with local zeroing) when disconnected.
-- **Couch Trip Planner, Overnight Weather/PM2.5, Diesel Budget & Camp Diary (`Trip & Sync` tab):** Plan ordered GPS stops, estimate **road distance, diesel litres, Baht fuel cost, and refuel stops** from your van's real `km/L`, fetch **overnight low °C, rain & PM2.5** for every stop before leaving home, tick off your **Home Pre-Trip Packing Checklist**, and rate visited campsites (1–5 ★, fees, shade, 4G signal, shore power, notes) in your offline **Campsite Diary**.
-- **2-Way Pump Fill-Up, Service & Expense Logger + Offline DTC Guide (`Van & DTC` tab):** Log diesel fill-ups right at the pump, record workshop services, and track road-trip expenses standalone on your phone — updating `km/L` and tank range immediately and sending queued entries over local Wi-Fi with the Van sync button — plus search the built-in **offline OBD2 & Hyundai diesel fault code guide** with zero signal.
+| Tab | What to do |
+| --- | --- |
+| **Today** | Check the next stop, Cabin connection and live van readings. Open the leveler to see calibrated pitch and roll outside the van. When disconnected, use the phone sensor and zero it locally. |
+| **Explore** | Save and filter campsites, record facilities and access details, and add a place to the active trip. Review passenger suggestions before accepting them. |
+| **Trips** | Keep drafts, upcoming trips and completed trips. Choose one active trip for Cabin. Add stops from Maps or import GPX/KML. Group by day, long-press to reorder, and tap points on the route preview. Straight lines show stop order. Open a navigation app for driving directions. |
+| **My Van** | Log fuel, service and expenses, sync records with Goodmiles and look up diesel fault codes offline. |
+| **Journal** | Record visits, ratings, notes and photos. Review the trip summary and share selected places. Back up photos separately. Phone records include journal text but omit photo files. |
+
+**Plan for a night off-grid.** In **Trips → Budget**, set dates and review fuel, campsite fees and logged expenses. Enter water use and estimates for the 12 V house battery and 24 V air-conditioning battery separately. These are manual projections. They do not measure a battery or predict future engine charging.
+
+**Invite a passenger.** Share a place suggestion through Android. The recipient reviews it in Companion, accepts it into Explore and chooses **Add to trip** to change the itinerary. A suggestion never changes the driver's route automatically. Check names and coordinates before sharing.
 
 ---
 
@@ -50,18 +55,21 @@ When paired, the normal Cabin status request carries only three extra counts for
 
 ## Campervan routine
 
-- **Before departure** — Sync vehicle records in Van & DTC. In Trip, review service, documents, engine codes and packing. Add coordinates for each stop and save the offline trip sheet. It stores one local snapshot with notes, GPS points and any available fuel estimate. Replace it after changes. Download offline maps separately in your navigation app.
+- **Before departure** — Sync vehicle records in **My Van**. In **Trips**, check coordinates, download forecasts under **Weather** and save the offline trip sheet under **Packing**. Each trip keeps one snapshot with stops, notes, GPS, available fuel estimates and previously downloaded forecasts with their retrieval time. Save again after changes. Download maps separately in your navigation app.
 - **Drive** — The phone header follows the active Cabin screen. Drive, Camp and Sleep describe the dashboard, Camp panel and night clock. They do not indicate ignition or motion. The phone’s local fuel estimate uses the latest logged mileage and assumes a 75 L tank when no size was imported. A partial fill suspends the estimate.
 - **Camp** — Edit litres used per day beside a fresh water reading. The displayed days are an estimate. Rate each campsite visit in the diary. Revisit groups entries by coordinates rounded to four decimals, falling back to the name when GPS is missing.
 - **Sleep** — Turn on Watch tonight separately. Companion can listen for missing broadcast sensors while Cabin is online. For single-connection batteries and fridges, turn off the head unit and confirm the phone receives readings. Losing Wi-Fi alone does not ensure that Bluetooth was released. The overnight report compares the first and last battery percentages received.
 - **After the trip** — Enter trip meter kilometres to calculate baht per kilometre from the expense list since the last reset. Use Van sync to retry queued service and fuel entries. Only records individually confirmed by Goodmiles leave the queue. Older versions may save a record without confirming it. Update Goodmiles and retry before entering it again.
 
-## How it connects (no cloud, no Bluetooth conflicts)
+## Pair Cabin and sync a trip
 
-1. Put your **Android phone** and **Android head unit** on the same Wi-Fi network or van hotspot.
-2. On the head unit, open **Goodmiles Cabin → Camp** and tap the **Phone Remote** icon in the header.
-3. Open **Goodmiles Companion** on your phone — it auto-discovers `GoodmilesCabin` in seconds (or paste the QR URL shown on the head unit).
-4. Because Goodmiles Cabin holds the single BLE connection to your JK BMS battery and compressor fridge and relays readings over local Wi-Fi, **both the dashboard and your phone stay live simultaneously** without fighting over Bluetooth.
+1. Connect the phone and head unit to the same trusted Wi-Fi network or van hotspot. In **Cabin → Camp**, open **Phone Remote**. Keep the pairing link private.
+2. Open **Companion → Today → Pair Cabin**. Use the pairing URL from the QR code or the local connection offered by Companion. Confirm the head unit's address before accepting a shared link.
+3. Open **Trips**, check the active itinerary and tap **Enable trip sync**. This shares the active stops, coordinates, booking notes, fees, packing and progress. Other trips and journal photos stay on the phone.
+4. Keep Companion open. It checks for changes about every ten seconds and shortly after edits. Use **Sync now** to retry or **Pause** to stop automatic sync. Older Cabin builds require manual sync.
+5. On Cabin, review the next stop, navigate, mark it visited or skip it. Check tonight's campsite and tick packing items. Reopen Companion after an offline stretch and check the last sync time.
+
+If both devices changed the same information, review both itineraries. **Use phone** replaces Cabin's trip. **Use Cabin** saves the phone version as a draft before switching. For the first pairing, compare routes while parked.
 
 ---
 

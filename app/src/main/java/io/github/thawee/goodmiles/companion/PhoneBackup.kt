@@ -18,6 +18,8 @@ internal data class PhoneBackup(val files: Map<String, String>, val settings: Ma
                 "ble-devices.json" -> require(SimpleJson.parseArray(text).all {
                     it is Map<*, *> && !(it["address"] as? String).isNullOrBlank() && BleCampKind.fromWire(it["kind"] as? String) != null
                 })
+                "planner-library.json" -> importLibrary(text)
+                "places-notebook.json" -> PlacesNotebookCodec.decode(text)
                 "trip-plan.json" -> require(TripPlanCodec.decode(text).stops.size == (SimpleJson.parseObject(text)["stops"] as? List<*>)?.size)
                 "packing-checklist.json" -> {
                     val data = SimpleJson.parseObject(text)
@@ -70,7 +72,7 @@ internal data class PhoneBackup(val files: Map<String, String>, val settings: Ma
     companion object {
         const val restored = "restored-records"
         private const val limit = 8 * 1024 * 1024
-        val documents = setOf("trip-plan.json", "trip-queue.json", "ble-devices.json",
+        val documents = setOf("planner-library.json", "places-notebook.json", "trip-plan.json", "trip-queue.json", "ble-devices.json",
             "phone-van-logbook.json", "packing-checklist.json", "campsite-diary.json")
         val phoneKeys = setOf("ble_watch_enabled", "diesel_price_thb", "parked_pin", "trip_plan_dirty")
         val campKeys = setOf("daily_water_litres", "overnight")

@@ -59,6 +59,7 @@ internal fun offlineTripSheet(
     checks: List<String>,
     packing: PackingChecklistModel,
     savedAt: LocalDateTime = LocalDateTime.now(),
+    forecasts: Map<Long, StopForecast> = emptyMap(),
 ): String = buildString {
     appendLine(plan.title)
     appendLine("Saved " + savedAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
@@ -68,7 +69,14 @@ internal fun offlineTripSheet(
         appendLine()
         appendLine("${index + 1}. " + listOfNotNull(stop.dayLabel, stop.name).joinToString(" · "))
         appendLine(if (stop.hasCoordinates) "${stop.latitude}, ${stop.longitude}" else "GPS missing")
-        stop.note?.let { appendLine(it) }
+        listOfNotNull(stop.kind, stop.arrival, stop.feeBaht?.let { "฿$it" }, stop.note, stop.campInfo, stop.url)
+            .forEach { appendLine(it) }
+        forecasts[stop.id]?.let { forecast ->
+            val stamp = forecast.fetchedAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+            appendLine("24h forecast fetched $stamp · ${forecast.lowC}–${forecast.highC} °C · ${forecast.rainMm24h} mm rain")
+            forecast.maxWindMs?.let { appendLine("Wind up to $it m/s") }
+            forecast.pm25UgM3?.let { appendLine("PM2.5 · $it µg/m³") }
+        }
     }
     appendLine()
     appendLine("Outstanding when saved")

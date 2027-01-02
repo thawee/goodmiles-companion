@@ -2,7 +2,7 @@
 
 - **Application ID** `io.github.thawee.goodmiles.companion.stable` (debug adds `.debug`). The original 1.x ID remains available for side-by-side migration.
 - **Minimum Android:** Android 10 (API 29) · **Target/Compile SDK:** API 37
-- **Tech Stack:** Kotlin, Jetpack Compose Material 3, Android `NsdManager` (mDNS/DNS-SD), `HttpURLConnection`, zero-dependency `SimpleJson`, no cloud backend, no analytics.
+- **Tech Stack:** Kotlin, Jetpack Compose Material 3, Android `NsdManager` (mDNS/DNS-SD), `HttpURLConnection`, Room, `SimpleJson`, no cloud backend, no analytics.
 
 ## Local protocol with Goodmiles Cabin
 
@@ -19,6 +19,14 @@ Goodmiles Cabin's **Phone remote** dialog (`CampRemoteServer`) advertises `_good
 - `POST /<token>/api/places` — upload a `.gpx` or `.kml` file
 
 While Cabin Wi-Fi is connected, the head unit owns the single active Bluetooth connection to JK BMS batteries and BLE `1234` compressor fridges and relays telemetry over Wi-Fi. When the head unit powers off with the ignition, Companion's **Direct BLE Monitor** (`DirectBleMonitor.kt`) passively listens to BTHome v2 (`0xFCD2`) sensors/tanks/12V shunts and sequentially polls JK BMS (`0xFFE0`) and BLE `1234` fridges, yielding automatically when Cabin Wi-Fi reconnects.
+
+### Active trip sync v2
+
+Companion sends `X-Goodmiles-Trip-Sync: 2` on GET and POST to `/<token>/api/trip`. Cabin returns a snapshot with a revision even after a trip is cleared. A v2 POST includes `If-Match: "<revision>"`. Cabin checks the revision and commits the update before acknowledging it. A stale revision returns HTTP 412. Refresh and compare changes before retrying. Older servers without revision support use manual sync.
+
+The phone stores trips in Room and imports the existing single itinerary and packing list on upgrade. Only the active trip participates in sync. Permission is tied to the paired URL. While Companion is visible it checks shortly after an edit and about every ten seconds. A saved common version lets it merge independent changes, including Cabin visits and phone packing edits. Conflicting routes require an explicit choice. A pending change stays local until acknowledged.
+
+Use a trusted hotspot. The token grants access over local HTTP. A phone backup includes a portable planner snapshot and saved places, and excludes pairing authorization, sync baselines and journal photo files. Pair again after restoring. A passenger's shared suggestion requires review and a separate action to add it to the route.
 
 ### Watch tonight
 

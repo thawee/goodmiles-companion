@@ -15,6 +15,10 @@ data class TripStopModel(
     val visitedAtMs: Long? = null,
     val visitedByGps: Boolean = false,
     val skipped: Boolean = false,
+    val kind: String? = null,
+    val campInfo: String? = null,
+    val arrival: String? = null,
+    val feeBaht: Double? = null,
 ) {
     val isVisited: Boolean get() = visitedAtMs != null
     val hasCoordinates: Boolean
@@ -32,6 +36,10 @@ data class TripPlanModel(
     val title: String = "Road Trip",
     val updatedAtMs: Long = 0L,
     val stops: List<TripStopModel> = emptyList(),
+    val tripId: String = "",
+    val revision: Long = 0,
+    val packing: List<String> = emptyList(),
+    val packed: List<String> = emptyList(),
 ) {
     val visitedStops: List<TripStopModel> get() = stops.filter { it.isVisited }
     val pendingStops: List<TripStopModel> get() = stops.filter { !it.isVisited && !it.skipped }
@@ -50,6 +58,7 @@ data class TripPlanModel(
         explicitLat: Double? = null,
         explicitLon: Double? = null,
         nowMs: Long = System.currentTimeMillis(),
+        kind: String? = null,
     ): TripPlanModel {
         val cleanName = name.trim().ifEmpty { "Trip stop #${stops.size + 1}" }
         val extracted = if (explicitLat != null && explicitLon != null) explicitLat to explicitLon else TripPlanCodec.extractCoordinates(coordsOrUrl)
@@ -64,6 +73,7 @@ data class TripPlanModel(
                 latitude = extracted?.first,
                 longitude = extracted?.second,
                 url = rawLink,
+                kind = kind,
             )
         return copy(updatedAtMs = nowMs, stops = stops + stop)
     }
@@ -147,11 +157,19 @@ object TripPlanCodec {
             mapOf(
                 "title" to plan.title.trim().ifEmpty { "Road Trip" },
                 "updatedAtMs" to plan.updatedAtMs,
+                "tripId" to plan.tripId,
+                "revision" to plan.revision,
+                "packing" to plan.packing,
+                "packed" to plan.packed,
                 "stops" to
                     plan.stops.map { s ->
                         buildMap<String, Any?> {
                             put("id", s.id)
                             put("name", s.name)
+                            s.kind?.let { put("kind", it) }
+                            s.campInfo?.let { put("campInfo", it) }
+                            s.arrival?.let { put("arrival", it) }
+                            s.feeBaht?.let { put("feeBaht", it) }
                             s.dayLabel?.let { put("dayLabel", it) }
                             s.note?.let { put("note", it) }
                             s.latitude?.let { put("latitude", it) }
@@ -175,6 +193,10 @@ object TripPlanCodec {
                     id = s.longVal("id") ?: (idx + 1L),
                     name = s.str("name") ?: "Stop ${idx + 1}",
                     dayLabel = s.str("dayLabel"),
+                    kind = s.str("kind"),
+                    arrival = s.str("arrival"),
+                    campInfo = s.str("campInfo"),
+                    feeBaht = s.doubleVal("feeBaht"),
                     note = s.str("note"),
                     latitude = s.doubleVal("latitude"),
                     longitude = s.doubleVal("longitude"),
@@ -187,6 +209,10 @@ object TripPlanCodec {
         return TripPlanModel(
             title = obj.str("title") ?: "Road Trip",
             updatedAtMs = obj.longVal("updatedAtMs") ?: 0L,
+            tripId = obj.str("tripId").orEmpty(),
+            revision = obj.longVal("revision") ?: 0L,
+            packing = obj.arr("packing").filterIsInstance<String>(),
+            packed = obj.arr("packed").filterIsInstance<String>(),
             stops = stops,
         )
     }

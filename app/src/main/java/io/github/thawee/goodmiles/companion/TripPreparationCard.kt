@@ -36,10 +36,14 @@ internal fun TripPreparationCard(
     packing: PackingChecklistModel,
     dirty: Boolean,
     price: Double,
+    forecasts: Map<Long, StopForecast>,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val file = remember { AtomicFile(File(context.filesDir, "offline-trip.txt")) }
+    val file = remember(plan.tripId) {
+        val key = java.util.UUID.nameUUIDFromBytes(plan.tripId.toByteArray())
+        AtomicFile(File(context.filesDir, "offline-trip-$key.txt"))
+    }
     var saved by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(true) }
     var expanded by remember { mutableStateOf(false) }
@@ -67,11 +71,12 @@ internal fun TripPreparationCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Before departure", style = MaterialTheme.typography.titleMedium)
             Text("Review the latest logged mileage and download maps in your navigation app.")
+            Text(if (forecasts.isEmpty()) "Refresh Weather before saving to include forecasts." else "Downloaded forecasts will be included in the saved sheet.")
             checks.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
             OutlinedButton(
                 enabled = !busy && plan.stops.any { !it.skipped },
                 onClick = {
-                    val sheet = offlineTripSheet(plan, route, checks, packing)
+                    val sheet = offlineTripSheet(plan, route, checks, packing, forecasts = forecasts)
                     busy = true
                     scope.launch {
                         error = !withContext(Dispatchers.IO) {

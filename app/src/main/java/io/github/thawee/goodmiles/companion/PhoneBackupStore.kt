@@ -21,7 +21,12 @@ internal class PhoneBackupStore(private val context: Context) {
             if (file.exists() || previous.exists()) {
                 name to requireNotNull(LocalDocuments(::validatePhoneDocument).read(file))
             } else null
-        }.toMap()
+        }.toMap().toMutableMap()
+        val rows = PlannerDb.open(context).trips().load()
+        if (rows.isNotEmpty()) {
+            records["planner-library.json"] = exportLibrary(rows)
+            records["trip-plan.json"] = rows.single { it.state == "Active" }.json
+        }
         val settings = phone.all.filterKeys { it in PhoneBackup.phoneKeys } +
             camp.all.filterKeys { it in PhoneBackup.campKeys }
         return PhoneBackup(records, settings.mapValues { requireNotNull(it.value) }).encode()

@@ -29,6 +29,7 @@ data class StopForecast(
     val rainMm24h: Double,
     val maxWindMs: Double?,
     val pm25UgM3: Double?,
+    val fetchedAt: java.time.LocalDateTime = java.time.LocalDateTime.now(),
 )
 
 /**
