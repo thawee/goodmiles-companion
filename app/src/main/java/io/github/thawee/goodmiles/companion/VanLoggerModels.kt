@@ -228,7 +228,7 @@ object VanLoggerCodec {
 
     /**
      * Merges imported Goodmiles backup summary (if any) with local phone-logged fill-ups and services,
-     * so Companion works 100% standalone as a vehicle & fuel-economy logbook even before connecting to a van.
+     * so Roam works 100% standalone as a vehicle & fuel-economy logbook even before connecting to a van.
      */
     fun mergedVehicleSummary(
         imported: GoodmilesVehicleSummary?,

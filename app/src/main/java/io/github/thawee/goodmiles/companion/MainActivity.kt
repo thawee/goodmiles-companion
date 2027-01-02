@@ -743,7 +743,7 @@ private fun CompanionApp(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Goodmiles Companion", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Goodmiles Roam", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                     val sub =
                         when {
                             connected -> listOfNotNull(
@@ -867,7 +867,7 @@ private fun CompanionApp(
                             TextButton(enabled = pilotSnapshot != null, onClick = {
                                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Goodmiles Companion health report")
+                                    putExtra(Intent.EXTRA_SUBJECT, "Goodmiles Roam health report")
                                     putExtra(Intent.EXTRA_TEXT, report)
                                 }, "Share app status"))
                             }) { Text("Share report") }
@@ -1478,7 +1478,7 @@ private fun CabinTab(
     if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         SectionCard("Phone alerts") {
             Text(
-                "Allow notifications so Companion alerts you if your house battery runs low or the fridge warms up.",
+                "Allow notifications so Roam alerts you if your house battery runs low or the fridge warms up.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1963,7 +1963,7 @@ private fun TripSyncTab(
     }
 
     SectionCard("Camp Map Links (Couch Queue)") {
-        Text("Share any Google Maps pin to Goodmiles Companion or add a link below, then push to your van in one tap.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        Text("Share any Google Maps pin to Goodmiles Roam or add a link below, then push to your van in one tap.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Spot or map name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))

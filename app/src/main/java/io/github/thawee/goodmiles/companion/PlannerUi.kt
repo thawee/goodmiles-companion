@@ -69,7 +69,7 @@ internal fun PlannerConnection(library: PlannerLibrary, url: String, connected: 
     val row = library.active
     if (!library.trusted && connected) {
         SectionCard("Link this Cabin?") {
-            Text("Allow ${CompanionHelpers.shortHostLabel(url)} to sync the active route, booking notes, packing and arrivals while Companion is open.")
+            Text("Allow ${CompanionHelpers.shortHostLabel(url)} to sync the active route, booking notes, packing and arrivals while Roam is open.")
             if (pairedTripUrl(url) != null) {
                 Button({ library.setTrust(url, true) }, enabled = library.saved) { Text("Enable trip sync") }
             } else Text("Pair with the QR code from Cabin’s Phone Remote.")

@@ -141,6 +141,13 @@ class CompanionCoreTest {
         assertTrue(AppUpdater.isNewer(manifest!!, currentVersionCode = 10300))
         assertFalse(AppUpdater.isNewer(manifest, currentVersionCode = 10400))
 
+        val releases = "https://github.com/thawee/goodmiles-roam/releases"
+        assertEquals("$releases/latest/download/goodmiles-roam-update.json", AppUpdater.MANIFEST_URL)
+        assertEquals("$releases/download/v1.4.0/goodmiles-companion.apk", manifest.url)
+        val roamJson = validJson.replace("goodmiles-companion", "goodmiles-roam")
+        assertEquals("$releases/download/v1.4.0/goodmiles-roam.apk", AppUpdater.parseUpdateManifest(roamJson)?.url)
+        assertNull(AppUpdater.parseUpdateManifest(roamJson.replace("goodmiles-roam/", "goodmiles-roam-other/")))
+
         // Untrusted host must be rejected
         val badHost = validJson.replace("https://github.com/thawee/goodmiles-companion/releases/download/", "https://evil.example.com/")
         assertNull(AppUpdater.parseUpdateManifest(badHost))

@@ -1,7 +1,7 @@
 package io.github.thawee.goodmiles.companion
 
 /**
- * Tiny zero-dependency RFC 8259 JSON parser/encoder so Goodmiles Companion's client and
+ * Tiny zero-dependency RFC 8259 JSON parser/encoder so Goodmiles Roam's client and
  * backup parsers run identically on Android and pure-JVM unit tests without Robolectric.
  */
 object SimpleJson {

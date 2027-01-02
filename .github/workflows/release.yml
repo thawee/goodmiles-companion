@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: companion-release-${{ inputs.tag || github.ref }}
+  group: roam-release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -94,19 +94,22 @@ jobs:
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
-          apk="$RUNNER_TEMP/goodmiles-companion.apk"
+          apk="$RUNNER_TEMP/goodmiles-roam.apk"
           bash tools/sign-release.sh "$apk"
 
-          (cd "$RUNNER_TEMP" && sha256sum "goodmiles-companion.apk" > "goodmiles-companion.apk.sha256")
-          cat "$RUNNER_TEMP/goodmiles-companion.apk.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum "goodmiles-roam.apk" > "goodmiles-roam.apk.sha256")
+          cat "$RUNNER_TEMP/goodmiles-roam.apk.sha256"
 
           apk_size="$(stat -c %s "$apk")"
-          apk_sha="$(cut -d ' ' -f 1 "$RUNNER_TEMP/goodmiles-companion.apk.sha256")"
-          printf '{\n  "schemaVersion": 1,\n  "versionCode": %s,\n  "versionName": "%s",\n  "tag": "%s",\n  "apkName": "goodmiles-companion.apk",\n  "size": %s,\n  "sha256": "%s",\n  "url": "%s/%s/releases/download/%s/goodmiles-companion.apk"\n}\n' \
+          apk_sha="$(cut -d ' ' -f 1 "$RUNNER_TEMP/goodmiles-roam.apk.sha256")"
+          printf '{\n  "schemaVersion": 1,\n  "versionCode": %s,\n  "versionName": "%s",\n  "tag": "%s",\n  "apkName": "goodmiles-roam.apk",\n  "size": %s,\n  "sha256": "%s",\n  "url": "%s/%s/releases/download/%s/goodmiles-roam.apk"\n}\n' \
             "$VERSION_CODE" "$VERSION_NAME" "$TAG" "$apk_size" "$apk_sha" \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$TAG" \
-            > "$RUNNER_TEMP/goodmiles-companion-update.json"
-          cat "$RUNNER_TEMP/goodmiles-companion-update.json"
+            > "$RUNNER_TEMP/goodmiles-roam-update.json"
+          # Installed Companion builds request the old filename and pin the pre-rename URL.
+          sed 's|/thawee/goodmiles-roam/releases/download/|/thawee/goodmiles-companion/releases/download/|' \
+            "$RUNNER_TEMP/goodmiles-roam-update.json" > "$RUNNER_TEMP/goodmiles-companion-update.json"
+          cat "$RUNNER_TEMP/goodmiles-roam-update.json"
 
       - name: Publish GitHub Release
         if: steps.meta.outputs.release_tag != ''
@@ -115,10 +118,11 @@ jobs:
           TAG: ${{ steps.meta.outputs.release_tag }}
         run: |
           files=(
-            "$RUNNER_TEMP/goodmiles-companion.apk"
-            "$RUNNER_TEMP/goodmiles-companion.apk.sha256"
+            "$RUNNER_TEMP/goodmiles-roam.apk"
+            "$RUNNER_TEMP/goodmiles-roam.apk.sha256"
+            "$RUNNER_TEMP/goodmiles-roam-update.json"
             "$RUNNER_TEMP/goodmiles-companion-update.json"
           )
           gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "Goodmiles Companion $TAG" --generate-notes \
-            --notes "Upgrading from 1.x? Keep your existing app until you have migrated and verified your records. See the README for USB backup instructions."
+            --verify-tag --title "Goodmiles Roam $TAG" --generate-notes \
+            --notes "Roam installs over signed Companion 2.x builds. Upgrading from 1.x? Keep your existing app until you have migrated and verified your records. See the README for USB backup instructions."

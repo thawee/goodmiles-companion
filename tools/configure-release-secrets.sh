@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Requires GitHub CLI authenticated for the Companion repository with Actions secrets read/write.
+# Requires GitHub CLI authenticated for the Roam repository with Actions secrets read/write.
 set -euo pipefail
-repo=thawee/goodmiles-companion
+repo=thawee/goodmiles-roam
 dir="$HOME/.android/goodmiles-companion"
 export STORE_PASS="$(cat "$dir/password")"
 fingerprint="$(keytool -exportcert -keystore "$dir/release.p12" -storepass:env STORE_PASS \

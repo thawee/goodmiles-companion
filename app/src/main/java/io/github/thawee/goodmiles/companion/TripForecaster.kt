@@ -114,7 +114,7 @@ object TripForecaster {
             runCatching {
                 httpGet(
                     url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=$lat&lon=$lon",
-                    userAgent = "GoodmilesCompanion/${BuildConfig.VERSION_NAME} (github.com/thawee/goodmiles-companion)",
+                    userAgent = "GoodmilesRoam/${BuildConfig.VERSION_NAME} (github.com/thawee/goodmiles-roam)",
                 )
             }.getOrNull() ?: return null
 
@@ -125,7 +125,7 @@ object TripForecaster {
                 val aqRaw =
                     httpGet(
                         url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon&current=pm2_5",
-                        userAgent = "GoodmilesCompanion/${BuildConfig.VERSION_NAME}",
+                        userAgent = "GoodmilesRoam/${BuildConfig.VERSION_NAME}",
                     )
                 SimpleJson.parseObject(aqRaw).obj("current")?.doubleVal("pm2_5")
             }.getOrNull()

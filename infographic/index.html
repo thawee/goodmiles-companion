@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Goodmiles Companion — Phone App for the Goodmiles Campervan Suite</title>
+<title>Goodmiles Roam — Phone App for the Goodmiles Campervan Suite</title>
 <style>
 :root{
   --navy:#132a4f;
@@ -48,7 +48,7 @@ header{background:linear-gradient(135deg,var(--navy) 0%,var(--blue) 100%);color:
 .p-warn{color:var(--warn)}
 .p-btn{background:var(--accent);color:#fff;text-align:center;font-size:11px;font-weight:700;padding:7px 8px;border-radius:8px;margin-top:6px}
 .p-btn-sec{background:#1b2944;border:1px solid var(--line);color:#d7e3f5;text-align:center;font-size:11px;font-weight:600;padding:6px 8px;border-radius:8px;margin-top:5px}
-.p-nav{margin-top:auto;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;border-top:1px solid var(--line);padding-top:7px;text-align:center;font-size:9px;color:#7f94b4}
+.p-nav{margin-top:auto;display:grid;grid-template-columns:repeat(5,1fr);gap:2px;border-top:1px solid var(--line);padding-top:7px;text-align:center;font-size:9px;color:#7f94b4}
 .p-nav .act{color:#60a5fa;font-weight:800}
 .phone-cap b{display:block;font-size:16px;color:#eef3fb;margin-bottom:2px}
 .phone-cap span{font-size:13px;color:#9eb0c9;line-height:1.38;display:block}
@@ -73,8 +73,8 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
 
 <header>
   <div>
-    <span class="eyebrow">Goodmiles Campervan Suite · Android 10+ Phone App · Zero Cloud · Zero Ads</span>
-    <h1>Goodmiles Companion</h1>
+    <span class="eyebrow">Goodmiles Campervan Suite · Android 10+ Phone App · Local trip sync · No ads</span>
+    <h1>Goodmiles Roam</h1>
     <p class="sub">Your campervan's pocket remote — monitor house power, fridge, weather &amp; PM2.5 from outside, level the van while placing blocks, plan trips on your couch, and look up OBD2 fault codes offline.</p>
     <div class="badges">
       <div class="badge">mDNS Van Wi-Fi Discovery</div>
@@ -88,7 +88,7 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
 
 <section class="band-dark">
   <div>
-    <h2>Four focused phone tabs built for real camp life</h2>
+    <h2>Five tabs for the road and the campsite</h2>
     <p class="muted">Clean dark-mode mobile interface designed for checking the van in bed, under the awning, next to the tires, or at the workshop counter.</p>
     <div class="phones">
 
@@ -96,7 +96,7 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
       <div class="phone-wrap">
         <div class="phone">
           <div class="notch"></div>
-          <div class="p-title"><span>Goodmiles Companion</span><span class="dot"></span></div>
+          <div class="p-title"><span>Goodmiles Roam</span><span class="dot"></span></div>
           <div class="p-card">
             <div class="p-eyebrow">Goodmiles OBD</div>
             <div class="p-row">
@@ -129,7 +129,7 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
             <div class="p-small" style="color:#eef3fb">☑ Roof closed &nbsp; ☑ Gas off</div>
             <div class="p-small">☐ Step in &nbsp; ☐ Power unplugged</div>
           </div>
-          <div class="p-nav"><span class="act">Cabin</span><span>Leveler</span><span>Trip</span><span>Van</span></div>
+          <div class="p-nav"><span class="act">Today</span><span>Explore</span><span>Trips</span><span>My Van</span><span>Journal</span></div>
         </div>
         <div class="phone-cap">
           <b>1. Cabin Monitor + Alerts</b>
@@ -158,7 +158,7 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
             </div>
             <div class="p-small" style="margin-top:14px;text-align:center">Stand outside placing wheel blocks while watching live calibrated van tilt.</div>
           </div>
-          <div class="p-nav"><span>Cabin</span><span class="act">Leveler</span><span>Trip</span><span>Van</span></div>
+          <div class="p-nav"><span class="act">Today</span><span>Explore</span><span>Trips</span><span>My Van</span><span>Journal</span></div>
         </div>
         <div class="phone-cap">
           <b>2. Outside-the-Van Leveler</b>
@@ -170,12 +170,12 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
       <div class="phone-wrap">
         <div class="phone">
           <div class="notch"></div>
-          <div class="p-title"><span>Trip &amp; Sync</span><span class="dot"></span></div>
+          <div class="p-title"><span>Trips</span><span class="dot"></span></div>
           <div class="p-card">
-            <div class="p-eyebrow">Couch Planning Queue</div>
+            <div class="p-eyebrow">Active trip</div>
             <div style="margin-bottom:6px"><b style="font-size:12px">Doi Ang Khang Camp</b><div class="p-small">maps.app.goo.gl/…</div></div>
             <div style="margin-bottom:6px"><b style="font-size:12px">Chiang Dao My Maps</b><div class="p-small">google.com/maps/d/…</div></div>
-            <div class="p-btn">Push 2 items to Van</div>
+            <div class="p-btn">Sync now</div>
           </div>
           <div class="p-card">
             <div class="p-eyebrow">GPX / KML &amp; Backups</div>
@@ -187,11 +187,11 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
             <div class="p-eyebrow">Google Maps Share Sheet</div>
             <div class="p-small">Share any pin or link from Google Maps → <b>Send to Goodmiles Cabin</b> to queue offline at home.</div>
           </div>
-          <div class="p-nav"><span>Cabin</span><span>Leveler</span><span class="act">Trip</span><span>Van</span></div>
+          <div class="p-nav"><span>Today</span><span>Explore</span><span class="act">Trips</span><span>My Van</span><span>Journal</span></div>
         </div>
         <div class="phone-cap">
-          <b>3. Couch Trip Planning</b>
-          <span>Share pins from Google Maps, upload GPX/KML files, push in one tap, and mirror Camp backups safely off-unit.</span>
+          <b>3. Trip Planning</b>
+          <span>Collect places in Explore, sync your route and packing list with Cabin, then save memories in Journal.</span>
         </div>
       </div>
 
@@ -222,7 +222,7 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
               <div class="p-small">Check clogged diesel filter or supply leak.</div>
             </div>
           </div>
-          <div class="p-nav"><span>Cabin</span><span>Leveler</span><span>Trip</span><span class="act">Van</span></div>
+          <div class="p-nav"><span>Today</span><span>Explore</span><span>Trips</span><span class="act">My Van</span><span>Journal</span></div>
         </div>
         <div class="phone-cap">
           <b>4. Van Mirror &amp; Offline DTCs</b>
@@ -261,7 +261,7 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
       <div class="arrow">⇄</div>
       <div class="node">
         <span class="tag">Android Phone</span>
-        <b>Goodmiles Companion</b>
+        <b>Goodmiles Roam</b>
         <ul>
           <li>Auto-discovers Cabin via mDNS (or QR URL)</li>
           <li>Live monitor, phone alerts &amp; outside leveler</li>
@@ -274,7 +274,7 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
 
 <section class="suite">
   <div>
-    <h2>Why pair Companion with Goodmiles Cabin?</h2>
+    <h2>Why pair Roam with Goodmiles Cabin?</h2>
     <div class="grid3">
       <div class="feat">
         <b>Solves the 1-BLE-Client Limit</b>
@@ -294,8 +294,8 @@ footer{background:var(--navy);color:rgba(255,255,255,0.85);font-size:13.5px;padd
 
 <footer>
   <div class="foot-in">
-    <span>Goodmiles Companion v1.0.0 · Part of the Goodmiles Campervan Suite</span>
-    <span>github.com/thawee/goodmiles-companion</span>
+    <span>Goodmiles Roam · Part of the Goodmiles Campervan Suite</span>
+    <span>github.com/thawee/goodmiles-roam</span>
   </div>
 </footer>
 

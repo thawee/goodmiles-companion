@@ -1,10 +1,10 @@
 <div align="center">
 
-# Goodmiles Companion
+# Goodmiles Roam
 
 **The Android phone companion for the Goodmiles Campervan Suite — monitor your van from outside, level with ease, plan trips on the couch, and keep offline OBD2 help in your pocket.**
 
-[![Build & Release](https://github.com/thawee/goodmiles-companion/actions/workflows/release.yml/badge.svg)](https://github.com/thawee/goodmiles-companion/actions/workflows/release.yml) [![Download APK](https://img.shields.io/badge/Download-Latest_APK-2a5db0?logo=android&logoColor=white)](https://github.com/thawee/goodmiles-companion/releases/latest) [![Hardware & Tech](https://img.shields.io/badge/Tech_%26_Protocol-TECHNICAL.md-475569)](TECHNICAL.md) [![Android 10+](https://img.shields.io/badge/Android-10%2B_(API_29)-3DDC84?logo=android&logoColor=white)](TECHNICAL.md)
+[![Build & Release](https://github.com/thawee/goodmiles-roam/actions/workflows/release.yml/badge.svg)](https://github.com/thawee/goodmiles-roam/actions/workflows/release.yml) [![Download APK](https://img.shields.io/badge/Download-Releases-2a5db0?logo=android&logoColor=white)](https://github.com/thawee/goodmiles-roam/releases) [![Hardware & Tech](https://img.shields.io/badge/Tech_%26_Protocol-TECHNICAL.md-475569)](TECHNICAL.md) [![Android 10+](https://img.shields.io/badge/Android-10%2B_(API_29)-3DDC84?logo=android&logoColor=white)](TECHNICAL.md)
 
 *Built for [**Goodmiles Cabin**](https://github.com/thawee/goodmiles-cabin) (head-unit launcher) and [**Goodmiles**](https://github.com/thawee/Goodmiles) (OBD2 & maintenance dashboard) — trip sync runs over local Wi-Fi.*
 
@@ -12,9 +12,11 @@
 
 ---
 
+**Already using Goodmiles Companion 2.x?** Goodmiles Roam is the new name for the same phone app. Install the signed Roam APK over Companion 2.x to keep your trips, records and Cabin pairing. Leave the existing app installed.
+
 ## Moving from Companion 1.x
 
-**Keep the old app installed.** The public 1.x builds used different Android debug certificates. Companion 2 uses a new package so you can check your data side by side. Subsequent signed 2.x builds update in place.
+**Keep the old app installed.** The public 1.x builds used different Android debug certificates. Roam uses a new package so you can check your data side by side. Subsequent signed 2.x builds update in place.
 
 1. Finish pending edits, stop overnight watch, and close the old app. Keep it closed during the copy. On a trusted computer with Python 3 and Android platform tools, authorize USB debugging on your phone. Run these commands from this repository and use the phone serial shown by `adb devices`.
 
@@ -25,13 +27,15 @@
    adb -s "$PHONE" push phone-records.json /sdcard/Download/
    ```
 
-2. Install the signed **Goodmiles Companion 2** APK. Open **Today → Restore phone backup before pairing**. Select `phone-records.json` in Downloads. Restore requires an empty installation and does not merge records.
+2. Install the signed **Goodmiles Roam** APK. Open **Today → Restore phone backup before pairing**. Select `phone-records.json` in Downloads. Restore requires an empty installation and does not merge records.
 3. Compare trip stops and unsynced changes, the fuel/service/expense logbook, checklist, campsite diary, saved sensors, parked location, diesel price, water usage setting and last overnight report. Re-pair Cabin and download fresh Cabin and Goodmiles snapshots. Grant permissions and enable overnight watch again. Use only one copy to sync.
 4. Store the verified backup privately, remove the transfer file from Downloads and turn off USB debugging. Future exports are under **My Van → Phone records → Save phone backup**.
 
 The JSON file is **unencrypted** and can contain locations and Bluetooth addresses. Pairing URLs, cached remote backups/status and active watch state are excluded. The size limit is 8 MiB. The USB helper needs a debuggable 1.x build. If access fails or a record is damaged, leave the original installation intact. Never clear its storage to fix an update.
 
-## Plan a camping trip in Companion 2.1
+<a id="plan-a-camping-trip-in-companion-21"></a>
+
+## Plan a camping trip in Roam 2.1
 
 | Tab | What to do |
 | --- | --- |
@@ -43,7 +47,7 @@ The JSON file is **unencrypted** and can contain locations and Bluetooth address
 
 **Plan for a night off-grid.** In **Trips → Budget**, set dates and review fuel, campsite fees and logged expenses. Enter water use and estimates for the 12 V house battery and 24 V air-conditioning battery separately. These are manual projections. They do not measure a battery or predict future engine charging.
 
-**Invite a passenger.** Share a place suggestion through Android. The recipient reviews it in Companion, accepts it into Explore and chooses **Add to trip** to change the itinerary. A suggestion never changes the driver's route automatically. Check names and coordinates before sharing.
+**Invite a passenger.** Share a place suggestion through Android. The recipient reviews it in Roam, accepts it into Explore and chooses **Add to trip** to change the itinerary. A suggestion never changes the driver's route automatically. Check names and coordinates before sharing.
 
 ---
 
@@ -58,16 +62,16 @@ When paired, the normal Cabin status request carries only three extra counts for
 - **Before departure** — Sync vehicle records in **My Van**. In **Trips**, check coordinates, download forecasts under **Weather** and save the offline trip sheet under **Packing**. Each trip keeps one snapshot with stops, notes, GPS, available fuel estimates and previously downloaded forecasts with their retrieval time. Save again after changes. Download maps separately in your navigation app.
 - **Drive** — The phone header follows the active Cabin screen. Drive, Camp and Sleep describe the dashboard, Camp panel and night clock. They do not indicate ignition or motion. The phone’s local fuel estimate uses the latest logged mileage and assumes a 75 L tank when no size was imported. A partial fill suspends the estimate.
 - **Camp** — Edit litres used per day beside a fresh water reading. The displayed days are an estimate. Rate each campsite visit in the diary. Revisit groups entries by coordinates rounded to four decimals, falling back to the name when GPS is missing.
-- **Sleep** — Turn on Watch tonight separately. Companion can listen for missing broadcast sensors while Cabin is online. For single-connection batteries and fridges, turn off the head unit and confirm the phone receives readings. Losing Wi-Fi alone does not ensure that Bluetooth was released. The overnight report compares the first and last battery percentages received.
+- **Sleep** — Turn on Watch tonight separately. Roam can listen for missing broadcast sensors while Cabin is online. For single-connection batteries and fridges, turn off the head unit and confirm the phone receives readings. Losing Wi-Fi alone does not ensure that Bluetooth was released. The overnight report compares the first and last battery percentages received.
 - **After the trip** — Enter trip meter kilometres to calculate baht per kilometre from the expense list since the last reset. Use Van sync to retry queued service and fuel entries. Only records individually confirmed by Goodmiles leave the queue. Older versions may save a record without confirming it. Update Goodmiles and retry before entering it again.
 
 ## Pair Cabin and sync a trip
 
 1. Connect the phone and head unit to the same trusted Wi-Fi network or van hotspot. In **Cabin → Camp**, open **Phone Remote**. Keep the pairing link private.
-2. Open **Companion → Today → Pair Cabin**. Use the pairing URL from the QR code or the local connection offered by Companion. Confirm the head unit's address before accepting a shared link.
+2. Open **Roam → Today → Pair Cabin**. Use the pairing URL from the QR code or the local connection offered by Roam. Confirm the head unit's address before accepting a shared link.
 3. Open **Trips**, check the active itinerary and tap **Enable trip sync**. This shares the active stops, coordinates, booking notes, fees, packing and progress. Other trips and journal photos stay on the phone.
-4. Keep Companion open. It checks for changes about every ten seconds and shortly after edits. Use **Sync now** to retry or **Pause** to stop automatic sync. Older Cabin builds require manual sync.
-5. On Cabin, review the next stop, navigate, mark it visited or skip it. Check tonight's campsite and tick packing items. Reopen Companion after an offline stretch and check the last sync time.
+4. Keep Roam open. It checks for changes about every ten seconds and shortly after edits. Use **Sync now** to retry or **Pause** to stop automatic sync. Older Cabin builds require manual sync.
+5. On Cabin, review the next stop, navigate, mark it visited or skip it. Check tonight's campsite and tick packing items. Reopen Roam after an offline stretch and check the last sync time.
 
 If both devices changed the same information, review both itineraries. **Use phone** replaces Cabin's trip. **Use Cabin** saves the phone version as a draft before switching. For the first pairing, compare routes while parked.
 

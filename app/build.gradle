@@ -13,8 +13,8 @@ android {
         applicationId "io.github.thawee.goodmiles.companion.stable"
         minSdk 29
         targetSdk 37
-        versionCode((System.getenv("VERSION_CODE") ?: "20100").toInteger())
-        versionName(System.getenv("VERSION_NAME") ?: "2.1.0")
+        versionCode((System.getenv("VERSION_CODE") ?: "20101").toInteger())
+        versionName(System.getenv("VERSION_NAME") ?: "2.1.1")
     }
 
     buildTypes {

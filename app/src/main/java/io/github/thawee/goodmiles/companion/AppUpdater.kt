@@ -35,13 +35,14 @@ sealed interface InstallLaunchResult {
 }
 
 /**
- * Self-updater for Goodmiles Companion using GitHub Releases download permalinks
+ * Self-updater for Goodmiles Roam using GitHub Releases download permalinks
  * (zero REST API rate limit) with strict host pinning, size ceiling, and SHA-256 verification.
  */
 object AppUpdater {
-    const val RELEASES_PAGE_URL = "https://github.com/thawee/goodmiles-companion/releases"
-    const val MANIFEST_URL = "$RELEASES_PAGE_URL/latest/download/goodmiles-companion-update.json"
+    const val RELEASES_PAGE_URL = "https://github.com/thawee/goodmiles-roam/releases"
+    const val MANIFEST_URL = "$RELEASES_PAGE_URL/latest/download/goodmiles-roam-update.json"
     private const val ALLOWED_DOWNLOAD_PREFIX = "$RELEASES_PAGE_URL/download/"
+    private const val LEGACY_DOWNLOAD_PREFIX = "https://github.com/thawee/goodmiles-companion/releases/download/"
     private const val MAX_APK_BYTES = 200L * 1024L * 1024L
     private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
 
@@ -53,7 +54,13 @@ object AppUpdater {
         val tag = obj.str("tag")?.takeIf { it.isNotBlank() } ?: "v$name"
         val size = obj.longVal("size") ?: return null
         val sha = obj.str("sha256")?.trim()?.lowercase() ?: return null
-        val url = obj.str("url")?.trim() ?: return null
+        val rawUrl = obj.str("url")?.trim() ?: return null
+        // Resolve older manifests against the renamed repository, without following an old owner path.
+        val url = if (rawUrl.startsWith(LEGACY_DOWNLOAD_PREFIX)) {
+            ALLOWED_DOWNLOAD_PREFIX + rawUrl.removePrefix(LEGACY_DOWNLOAD_PREFIX)
+        } else {
+            rawUrl
+        }
         val manifest = CompanionUpdateManifest(schema, code, name, tag, size, sha, url)
         return manifest.takeIf { isValidManifest(it) }
     }
@@ -75,7 +82,7 @@ object AppUpdater {
                     instanceFollowRedirects = true
                     connectTimeout = 6_000
                     readTimeout = 8_000
-                    setRequestProperty("User-Agent", "GoodmilesCompanion/${BuildConfig.VERSION_NAME}")
+                    setRequestProperty("User-Agent", "GoodmilesRoam/${BuildConfig.VERSION_NAME}")
                 }
             } catch (e: Exception) {
                 return UpdateCheckResult.Failed(e.message ?: "Connection failed")
@@ -110,8 +117,8 @@ object AppUpdater {
     ): File {
         require(isValidManifest(manifest)) { "Refused invalid update manifest" }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val temp = File(dir, "goodmiles-companion.apk.part")
-        val target = File(dir, "goodmiles-companion.apk")
+        val temp = File(dir, "goodmiles-roam.apk.part")
+        val target = File(dir, "goodmiles-roam.apk")
         temp.delete()
 
         val conn =
@@ -119,7 +126,7 @@ object AppUpdater {
                 instanceFollowRedirects = true
                 connectTimeout = 10_000
                 readTimeout = 30_000
-                setRequestProperty("User-Agent", "GoodmilesCompanion/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("User-Agent", "GoodmilesRoam/${BuildConfig.VERSION_NAME}")
             }
         try {
             val code = conn.responseCode

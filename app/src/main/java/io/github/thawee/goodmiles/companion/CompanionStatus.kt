@@ -78,7 +78,7 @@ internal fun phoneSupportSummary(
     failedFiles: List<String>,
     recoveries: List<DocumentRecovery>,
 ): String = buildString {
-    appendLine("Goodmiles Companion $version · Android API $androidApi")
+    appendLine("Goodmiles Roam $version · Android API $androidApi")
     appendLine(cabin)
     appendLine("Bluetooth: $watch")
     appendLine(pending)
