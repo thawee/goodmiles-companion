@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -49,17 +50,14 @@ private val NoteWarnAmber = Color(0xFFF59E0B)
 @Composable
 fun TripForecastAndDieselCard(
     tripPlan: TripPlanModel,
-    parkedPin: ParkedRemote?,
-    vehicleSummary: GoodmilesVehicleSummary?,
+    estimate: RouteDieselEstimate?,
     dieselPriceThb: Double,
     onDieselPriceChange: (Double) -> Unit,
     forecasts: Map<Long, StopForecast>,
     loadingForecasts: Boolean,
     onFetchForecasts: () -> Unit,
+    startDate: String = "",
 ) {
-    val estimate = remember(tripPlan, parkedPin, vehicleSummary, dieselPriceThb) {
-        TripForecaster.estimateRouteDiesel(tripPlan, parkedPin, vehicleSummary, dieselPriceThb)
-    }
     var priceText by remember(dieselPriceThb) { mutableStateOf(String.format(Locale.US, "%.1f", dieselPriceThb)) }
     val gpsStops = remember(tripPlan.stops) { tripPlan.stops.filter { !it.skipped && it.hasCoordinates } }
 
@@ -75,7 +73,7 @@ fun TripForecastAndDieselCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "COUCH WEATHER, PM2.5 & DIESEL PLANNER",
+                    "ARRIVAL WEATHER, PM2.5 & DIESEL",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -98,7 +96,7 @@ fun TripForecastAndDieselCard(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
                         Text("~%,d km".format(Locale.US, estimate.roadDistanceKm), fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                        Text("Road est.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (estimate.fromRoadRoute) "OSRM" else "Offline est.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column {
                         Text("${String.format(Locale.US, "%.1f", estimate.litresNeeded)} L", fontSize = 19.sp, fontWeight = FontWeight.Bold)
@@ -158,9 +156,9 @@ fun TripForecastAndDieselCard(
                 ) {
                     Text(
                         if (loadingForecasts) {
-                            "Fetching Overnight Weather & PM2.5…"
+                            "Fetching Current & Arrival Weather…"
                         } else if (forecasts.isEmpty()) {
-                            "Check Overnight Weather & PM2.5 (${gpsStops.size} GPS stop(s))"
+                            "Check Current & Arrival Weather (${gpsStops.size} GPS stop(s))"
                         } else {
                             "Refresh Stop Weather & PM2.5"
                         },
@@ -170,7 +168,7 @@ fun TripForecastAndDieselCard(
                     Spacer(Modifier.height(8.dp))
                     gpsStops.forEach { stop ->
                         val fc = forecasts[stop.id] ?: return@forEach
-                        Row(
+                        Column(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -178,24 +176,70 @@ fun TripForecastAndDieselCard(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(stop.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                val rainText = if (fc.rainMm24h >= 0.2) "Rain ${fc.rainMm24h} mm" else "Dry"
-                                val windText = fc.maxWindMs?.let { "Wind ${it.roundToInt()} m/s" }
-                                val pmText = fc.pm25UgM3?.let { "PM2.5 ${it.roundToInt()}" }
                                 Text(
-                                    listOfNotNull(rainText, windText, pmText).joinToString(" · "),
-                                    fontSize = 12.sp,
-                                    color = if ((fc.pm25UgM3 ?: 0.0) > 35.0 || fc.rainMm24h >= 5.0) NoteWarnAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    "${fc.lowC.roundToInt()}° / ${fc.highC.roundToInt()}°C",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
                                 )
                             }
+                            val rainText = "Reported rain ${fc.rainMm24h} mm"
+                            val windText = fc.maxWindMs?.let { "Peak wind ${it.roundToInt()} m/s" } ?: "Wind unavailable"
+                            val pmText = fc.pm25UgM3?.let { "Current PM2.5 ${it.roundToInt()} µg/m³" } ?: "Current PM2.5 unavailable"
                             Text(
-                                "${fc.lowC.roundToInt()}° / ${fc.highC.roundToInt()}°C",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
+                                "Current forecast · next 24h · $rainText · $windText\n$pmText",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX '['VV']'")
+                            val plannedAt = TripForecaster.resolveArrival(stop, startDate).plannedAt
+                            Text(
+                                plannedAt?.let { "Planned arrival ${it.format(timeFormat)} (phone time zone)" } ?: "Planned arrival",
+                                modifier = Modifier.padding(top = 6.dp),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                            )
+                            val arrival = fc.arrival
+                            if (arrival != null) {
+                                Text(
+                                    "MET near arrival: ${arrival.temperatureC.roundToInt()}°C · " +
+                                        (arrival.windMs?.let { "wind ${it.roundToInt()} m/s" } ?: "wind unavailable"),
+                                    fontSize = 13.sp,
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        arrival.humidityPercent?.let { "Humidity ${it.roundToInt()}%" },
+                                        arrival.cloudPercent?.let { "Cloud ${it.roundToInt()}%" },
+                                        arrival.rainMm?.let { "Rain $it mm / next ${arrival.rainHours}h" } ?: "Rain unavailable",
+                                    ).joinToString(" · ") + "\nForecast point ${arrival.forecastAt.format(timeFormat)}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Text(fc.arrivalMessage, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(
+                                "Camp suitability factors",
+                                modifier = Modifier.padding(top = 6.dp),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                            )
+                            Text(
+                                TripForecaster.campSuitabilityFactors(fc).joinToString("\n") { "• $it" },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Fetched ${fc.fetchedAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))} · MET Norway / Open-Meteo air quality",
+                                modifier = Modifier.padding(top = 4.dp),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }

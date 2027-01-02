@@ -71,7 +71,7 @@ internal fun PlannerConnection(library: PlannerLibrary, url: String, connected: 
         SectionCard("Link this Cabin?") {
             Text("Allow ${CompanionHelpers.shortHostLabel(url)} to sync the active route, booking notes, packing and arrivals while Roam is open.")
             if (pairedTripUrl(url) != null) {
-                Button({ library.setTrust(url, true) }, enabled = library.saved) { Text("Enable trip sync") }
+                Button({ library.setTrust(url, true) }, enabled = library.saved) { Text("Send to Cabin") }
             } else Text("Pair with the QR code from Cabin’s Phone Remote.")
         }
         return
@@ -88,7 +88,7 @@ internal fun PlannerConnection(library: PlannerLibrary, url: String, connected: 
             if (row.synced > 0) Text("Last sync · " + CompanionHelpers.relativeTimeLabel(row.synced), style = MaterialTheme.typography.bodySmall)
         }
         if (library.trusted) {
-            TextButton({ library.sync(url, manual = true) }, enabled = connected && library.saved && !library.busy) { Text("Sync now") }
+            TextButton({ library.sync(url, manual = true) }, enabled = connected && library.saved && !library.busy) { Text(if (row.dirty) "Send to Cabin" else "Sync now") }
             TextButton({ library.setTrust(url, false) }, enabled = !library.busy) { Text("Pause") }
         }
     }
@@ -212,6 +212,14 @@ internal fun TripBudget(library: PlannerLibrary, plan: TripPlanModel, log: Phone
     SectionCard("Trip budget", "THB") {
         Text("Stop fees · ฿${fees.roundToInt()}")
         Text(if (route != null) "Diesel + fees · about ฿${(fees + route.estimatedCostThb).roundToInt()}" else "Add GPS points to estimate diesel.")
+        route?.let {
+            val source = when {
+                it.fromRoadRoute -> "OSRM from first stop"
+                it.includesParkedPin -> "Offline estimate from parked van"
+                else -> "Offline estimate from first stop"
+            }
+            Text("${it.roadDistanceKm} km · $source", style = MaterialTheme.typography.bodySmall)
+        }
         if (spend != null) {
             Text("All fuel and expenses logged on these dates · ฿$spend")
             if (row.budget > 0) Text("Remaining · ฿${(row.budget - spend).roundToInt()}")

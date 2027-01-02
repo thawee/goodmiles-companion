@@ -125,7 +125,7 @@ private val OkGreen = Color(0xFF0D9488)
 private val WarnAmber = Color(0xFFF59E0B)
 
 class MainActivity : ComponentActivity() {
-    private val incomingShare = mutableStateOf<QueuedTripItem?>(null)
+    private val incomingShare = mutableStateOf<ImportRequest?>(null)
     private val incomingPlaces = mutableStateOf<String?>(null)
     private val incomingCabinUrl = mutableStateOf<String?>(null)
 
@@ -171,43 +171,23 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
                 // Resolve suggestions before looking for URLs or coordinates inside them.
                 if (text.startsWith("{") && text.contains("\"goodmiles-places\"")) {
                     incomingPlaces.value = text.take(250001)
                     return
                 }
-                val localCabin = CompanionHelpers.extractLocalCabinUrl(text)
+                val localCabin = if (text.startsWith("Goodmiles Roam itinerary")) null else CompanionHelpers.extractLocalCabinUrl(text)
                 if (localCabin != null) {
                     incomingCabinUrl.value = localCabin
                     return
                 }
-                val url = Regex("https://\\S+").find(text)?.value
-                val coords = TripPlanCodec.extractCoordinates(text)
-                val label =
-                    intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.ifBlank { null }
-                        ?: text.replace(url.orEmpty(), "").trim().ifBlank { "Shared trip stop" }
-                if (url != null || coords != null) {
-                    incomingShare.value =
-                        QueuedTripItem(
-                            id = System.currentTimeMillis(),
-                            name = label,
-                            url = url,
-                            latitude = coords?.first,
-                            longitude = coords?.second,
-                        )
-                }
+                if (text.isNotEmpty()) incomingShare.value = ImportRequest(
+                    text.take(250001), intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotEmpty() }
+                )
             }
-            Intent.ACTION_VIEW -> {
-                val data = intent.data
-                if (data?.scheme == "geo") {
-                    val coords = data.schemeSpecificPart.substringBefore('?').split(',')
-                    val lat = coords.getOrNull(0)?.toDoubleOrNull()
-                    val lon = coords.getOrNull(1)?.toDoubleOrNull()
-                    if (lat != null && lon != null) {
-                        incomingShare.value = QueuedTripItem(System.currentTimeMillis(), "Shared map pin", latitude = lat, longitude = lon)
-                    }
-                }
+            Intent.ACTION_VIEW -> if (intent.data?.scheme == "geo") {
+                incomingShare.value = ImportRequest(intent.data.toString().take(250001))
             }
         }
     }
@@ -223,7 +203,7 @@ private enum class Tab(val label: String) {
 
 @Composable
 private fun CompanionApp(
-    sharedItem: QueuedTripItem?,
+    sharedItem: ImportRequest?,
     sharedPlaces: String?,
     onConsumePlaces: () -> Unit,
     sharedCabinUrl: String?,
@@ -291,6 +271,8 @@ private fun CompanionApp(
         return
     }
     val tripPlan = remember(library.current.json) { library.current.plan() }
+    val drivePoints = remember(tripPlan) { tripPlan.stops.filterNot { it.skipped }.map { it.id to it.point() } }
+    val driveSession = remember(library.current.id, drivePoints) { DriveSession() }
     val activePlan = remember(library.active.json) { library.active.plan() }
     val tripDirty = library.active.dirty
     var showLeveler by remember { mutableStateOf(false) }
@@ -330,7 +312,8 @@ private fun CompanionApp(
     var vanLogbook by remember { mutableStateOf(store.loadVanLogbook()) }
     var pushingVanEntries by remember { mutableStateOf(false) }
     var dieselPriceThb by remember { mutableDoubleStateOf(store.dieselPriceThb) }
-    var stopForecasts by remember(tripPlan.tripId, tripPlan.stops.map { it.id to (it.latitude to it.longitude) }) { mutableStateOf<Map<Long, StopForecast>>(emptyMap()) }
+    val tripStartDate = library.current.start
+    var stopForecasts by remember(tripPlan.tripId, tripStartDate, tripPlan.stops.map { listOf(it.id, it.latitude, it.longitude, it.dayLabel, it.arrival) }) { mutableStateOf<Map<Long, StopForecast>>(emptyMap()) }
     var loadingForecasts by remember { mutableStateOf(false) }
     val packingChecklist = PackingChecklistModel(tripPlan.packing, tripPlan.packed.toSet())
     var campsiteDiary by remember { mutableStateOf(store.loadCampsiteDiary()) }
@@ -548,18 +531,17 @@ private fun CompanionApp(
         if (sharedPlaces != null) tab = Tab.EXPLORE
     }
 
-    LaunchedEffect(sharedItem) {
-        if (sharedItem != null) {
-            val updated =
-                tripPlan.addStop(
-                    name = sharedItem.name,
-                    coordsOrUrl = sharedItem.url,
-                    explicitLat = sharedItem.latitude,
-                    explicitLon = sharedItem.longitude,
-                )
-            updateTripPlan(updated, feedback = "Added \"${sharedItem.name}\" to Trip Plan")
-            tab = Tab.TRIP
-            onConsumeShare()
+    var completedImports by remember { mutableStateOf(0) }
+    var manualImport by remember { mutableStateOf<ImportRequest?>(null) }
+    (sharedItem ?: manualImport)?.let { request ->
+        key(request) {
+            fun dismiss() { manualImport = null; onConsumeShare() }
+            TripImportDialog(request, library, ::dismiss) { result ->
+                dismiss()
+                completedImports++
+                tab = Tab.TRIP
+                toast(result)
+            }
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1000,12 +982,19 @@ private fun CompanionApp(
                 Tab.TRIP -> {
                     TripPicker(library)
                     if (library.current == library.active) PlannerConnection(library, urlInput, connected)
-                    key(tripPlan.tripId) {
+                    key(tripPlan.tripId, completedImports) {
+                        val diesel = TripForecaster.estimateRouteDiesel(
+                            tripPlan, status?.parked ?: lastParked, effectiveVehicleSummary, dieselPriceThb,
+                            routedKm = driveSession.roads?.values?.sumOf { it.km },
+                        )
                         TripSyncTab(
+                            onImport = { manualImport = it },
                             connected = connected,
                             urlInput = urlInput,
                             tripPlan = tripPlan,
-                            budgetSection = { TripBudget(library, tripPlan, vanLogbook, TripForecaster.estimateRouteDiesel(tripPlan, status?.parked ?: lastParked, effectiveVehicleSummary, dieselPriceThb)) },
+                            driveSession = driveSession,
+                            diesel = diesel,
+                            budgetSection = { TripBudget(library, tripPlan, vanLogbook, diesel) },
                             onUpdateTripPlan = { next, msg -> updateTripPlan(next, feedback = msg) },
 
                             queue = queue,
@@ -1094,9 +1083,9 @@ private fun CompanionApp(
                             },
                             forecastSection = {
                                 TripForecastAndDieselCard(
+                                    startDate = tripStartDate,
                                     tripPlan = tripPlan,
-                                    parkedPin = status?.parked ?: lastParked,
-                                    vehicleSummary = effectiveVehicleSummary,
+                                    estimate = diesel,
                                     dieselPriceThb = dieselPriceThb,
                                     onDieselPriceChange = { p ->
                                         dieselPriceThb = p
@@ -1112,7 +1101,7 @@ private fun CompanionApp(
                                         scope.launch {
                                             val loaded =
                                                 withContext(Dispatchers.IO) {
-                                                    targets.mapNotNull { s -> TripForecaster.fetchStopForecast(s)?.let { s.id to it } }.toMap()
+                                                    targets.mapNotNull { s -> TripForecaster.fetchStopForecast(s, tripStartDate)?.let { s.id to it } }.toMap()
                                                 }
                                             loadingForecasts = false
                                             if (loaded.isNotEmpty()) {
@@ -1134,7 +1123,7 @@ private fun CompanionApp(
                                     },
                                 )
                                 TripPreparationCard(
-                                    tripPlan, status?.parked ?: lastParked, effectiveVehicleSummary,
+                                    tripPlan, diesel, effectiveVehicleSummary,
                                     if (connected) status?.goodmiles else null, packingChecklist, library.current == library.active && tripDirty, dieselPriceThb, stopForecasts,
                                 )
                             },
@@ -1800,9 +1789,12 @@ private fun LevelerTab(
 
 @Composable
 private fun TripSyncTab(
+    onImport: (ImportRequest) -> Unit,
     connected: Boolean,
     urlInput: String,
     tripPlan: TripPlanModel,
+    driveSession: DriveSession,
+    diesel: RouteDieselEstimate?,
     budgetSection: @Composable () -> Unit,
     onUpdateTripPlan: (TripPlanModel, String?) -> Unit,
 
@@ -1848,23 +1840,6 @@ private fun TripSyncTab(
         }
     }
 
-    val pickTripGpx =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri == null) return@rememberLauncherForActivityResult
-            val xml = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-            val imported = xml?.let { TripPlanCodec.parseWaypointsFromGpxOrKml(it) }.orEmpty()
-            if (imported.isNotEmpty()) {
-                val next =
-                    tripPlan.copy(
-                        updatedAtMs = System.currentTimeMillis(),
-                        stops = tripPlan.stops + imported.mapIndexed { index, stop ->
-                            stop.copy(id = maxOf(System.currentTimeMillis(), (tripPlan.stops.maxOfOrNull { it.id } ?: 0L) + 1L) + index)
-                        },
-                    )
-                onUpdateTripPlan(next, "Imported ${imported.size} stop(s) into Trip Plan")
-            }
-        }
-
     val pickGpx =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
@@ -1873,12 +1848,13 @@ private fun TripSyncTab(
         }
 
     val totalStops = tripPlan.stops.size
-    PlannerChips(listOf("Route", "Add", "Budget", "Weather", "Packing", "Transfer"), panel) { panel = it }
+    PlannerChips(listOf("Route", "Days", "Add", "Budget", "Weather", "Packing", "Transfer"), panel) { panel = it }
     when (panel) {
         "Route" -> {
-            PlannerItinerary(tripPlan, onUpdateTripPlan, ::openStopInMaps, onRateVisitedStop) { panel = "Add" }
+            PlannerItinerary(tripPlan, onUpdateTripPlan, ::openStopInMaps, onRateVisitedStop, onImport) { panel = "Add" }
             return
         }
+        "Days" -> { DrivePlanner(tripPlan, diesel, driveSession, onUpdateTripPlan); return }
         "Budget" -> { budgetSection(); return }
         "Weather" -> { forecastSection(); return }
         "Packing" -> { notebookSection(); return }
@@ -1929,6 +1905,12 @@ private fun TripSyncTab(
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = {
+                    if (stopLocation.contains("://") || stopLocation.startsWith("geo:")) {
+                        onImport(ImportRequest(stopLocation.trim(), stopName.trim().ifBlank { null },
+                            stopDay.trim().ifBlank { null }, stopKind, stopNote.trim().ifBlank { null }))
+                        panel = "Route"
+                        return@Button
+                    }
                     val updated =
                         tripPlan.addStop(
                             name = stopName,
@@ -1945,17 +1927,17 @@ private fun TripSyncTab(
                     stopKind = "place"
                     panel = "Route"
                 },
-                enabled = stopName.isNotBlank() || detectedCoords != null,
+                enabled = stopName.isNotBlank() || detectedCoords != null || stopLocation.contains("://") || stopLocation.startsWith("geo:"),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Add Stop (#${totalStops + 1})")
             }
             Spacer(Modifier.height(6.dp))
             OutlinedButton(
-                onClick = { pickTripGpx.launch(arrayOf("*/*")) },
+                onClick = { onImport(ImportRequest()) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Import GPX / KML Waypoints as Trip Stops")
+                Text("Import Maps links or files")
             }
         }
 

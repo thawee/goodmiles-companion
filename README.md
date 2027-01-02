@@ -35,19 +35,35 @@ The JSON file is **unencrypted** and can contain locations and Bluetooth address
 
 <a id="plan-a-camping-trip-in-companion-21"></a>
 
-## Plan a camping trip in Roam 2.1
+## Plan a camping trip in Roam
 
 | Tab | What to do |
 | --- | --- |
 | **Today** | Check the next stop, Cabin connection and live van readings. Open the leveler to see calibrated pitch and roll outside the van. When disconnected, use the phone sensor and zero it locally. |
 | **Explore** | Save and filter campsites, record facilities and access details, and add a place to the active trip. Review passenger suggestions before accepting them. |
-| **Trips** | Keep drafts, upcoming trips and completed trips. Choose one active trip for Cabin. Add stops from Maps or import GPX/KML. Group by day, long-press to reorder, and tap points on the route preview. Straight lines show stop order. Open a navigation app for driving directions. |
+| **Trips** | Keep drafts, upcoming trips and completed trips. Choose one active trip for Cabin. Preview imports, plan driving days, check weather and open an offline map. Use a navigation app for turn-by-turn directions. |
 | **My Van** | Log fuel, service and expenses, sync records with Goodmiles and look up diesel fault codes offline. |
 | **Journal** | Record visits, ratings, notes and photos. Review the trip summary and share selected places. Back up photos separately. Phone records include journal text but omit photo files. |
 
+### Bring in a Google Maps trip
+
+1. Share a place or directions from Google Maps to **Goodmiles Roam**. You can also paste links or coordinates in **Trips → Route → Import**. Choose **Open exported file** for Google lists in CSV or GeoJSON, My Maps in KML or KMZ, or GPX. Use files up to 4 MiB expanded and previews of up to 500 stops.
+2. Review the stop order, names and GPS pins. **Resolve with Google** sends supported short links to Google. Automatic expansion is optional and can be turned off in Import. If Google omits a waypoint or coordinates, check the original route and add the missing details. A saved link without GPS cannot be plotted.
+3. Choose **Existing**, **New trip** or **Later**. Possible duplicates start unchecked. Review notes before adding to a synced trip. **Later** saves a local draft. Select a saved stop and tap **Copy to trip** to bring it into another itinerary.
+
+### Plan the drive
+
+- In **Route**, long-press and drag a stop in the all-days view to change its position and adopt the target day. In **Days**, tap **Move** to assign a day directly.
+- **Days** starts at the first stop. Offline estimates use straight-line distance × 1.25 and your average speed. **Calculate by road** sends 2–25 ordered GPS stops to the [FOSSGIS OSRM service](https://routing.openstreetmap.de/about.html), which logs requests. Results use a car profile and exclude breaks and traffic. Changing the route clears the estimate. Daily diesel follows the displayed distances. Budget and Weather use the same road calculation. Offline estimates in Budget can also include the parked van.
+- Set your driving hours per day. If a day runs long, **Find a camp** selects a point near that limit. Under **Along the route**, choose a leg and slide to check nearby camps, fuel, food and attractions. Search saved places or open Google Maps and share a result back. Review overnight permissions and access before committing to a site.
+- **OpenStreetMap data** accepts Overpass JSON up to 4 MiB with node coordinates or feature centres. You can also supply your own HTTPS Overpass interpreter. **Search this area** sends the selected point and category to that server. See the [Overpass usage guidance](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html).
+- **Limits** compares loaded van dimensions in metres against nearby tags within 750 m of the selected point. A tag may belong to a different road. Missing results never establish clearance. Roam does not check the entire route or reroute around restrictions.
+- **Full map → Import MBTiles** stores one licensed raster map on the phone, up to 2 GiB. Check coverage and zoom levels before departure. Numbered pins show stop order. Online tiles use [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+- In **Weather**, refresh forecasts for the first ten non-skipped GPS stops. Use a date such as `2027-01-07` or `Day 2` with a trip start date, and a 24-hour arrival time such as `17:30` in the phone’s time zone. Roam highlights camp conditions near arrival when forecasts cover that time. PM2.5 is a current reading.
+
 **Plan for a night off-grid.** In **Trips → Budget**, set dates and review fuel, campsite fees and logged expenses. Enter water use and estimates for the 12 V house battery and 24 V air-conditioning battery separately. These are manual projections. They do not measure a battery or predict future engine charging.
 
-**Invite a passenger.** Share a place suggestion through Android. The recipient reviews it in Roam, accepts it into Explore and chooses **Add to trip** to change the itinerary. A suggestion never changes the driver's route automatically. Check names and coordinates before sharing.
+**Invite a passenger.** In **Days → Share itinerary**, send an editable copy of stop names, days, types and coordinates. The recipient imports it into Roam and can share changes back. Review returned stops before adding them. This exchange skips private notes, fees, progress and skipped stops. It does not merge simultaneous edits. For a single recommendation, share a place suggestion through Android. The recipient reviews it in Roam, accepts it into Explore and chooses **Add to trip** to change the itinerary. A suggestion never changes the driver's route automatically. Check names and coordinates before sharing.
 
 ---
 
@@ -69,7 +85,7 @@ When paired, the normal Cabin status request carries only three extra counts for
 
 1. Connect the phone and head unit to the same trusted Wi-Fi network or van hotspot. In **Cabin → Camp**, open **Phone Remote**. Keep the pairing link private.
 2. Open **Roam → Today → Pair Cabin**. Use the pairing URL from the QR code or the local connection offered by Roam. Confirm the head unit's address before accepting a shared link.
-3. Open **Trips**, check the active itinerary and tap **Enable trip sync**. This shares the active stops, coordinates, booking notes, fees, packing and progress. Other trips and journal photos stay on the phone.
+3. Open **Trips**, check the active itinerary and tap **Send to Cabin**. This shares the active stops, coordinates, booking notes, fees, packing and progress. Other trips and journal photos stay on the phone.
 4. Keep Roam open. It checks for changes about every ten seconds and shortly after edits. Use **Sync now** to retry or **Pause** to stop automatic sync. Older Cabin builds require manual sync.
 5. On Cabin, review the next stop, navigate, mark it visited or skip it. Check tonight's campsite and tick packing items. Reopen Roam after an offline stretch and check the last sync time.
 

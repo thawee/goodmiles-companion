@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun TripPreparationCard(
     plan: TripPlanModel,
-    pin: ParkedRemote?,
+    route: RouteDieselEstimate?,
     vehicle: GoodmilesVehicleSummary?,
     live: GoodmilesRemote?,
     packing: PackingChecklistModel,
@@ -54,8 +54,7 @@ internal fun TripPreparationCard(
         }
         busy = false
     }
-    val route = remember(plan, pin, vehicle, price) { TripForecaster.estimateRouteDiesel(plan, pin, vehicle, price) }
-    val remaining = remember(plan, pin, route) {
+    val remaining = remember(plan, route) {
         val lastVisit = plan.visitedStops.maxByOrNull { it.visitedAtMs!! }
         when {
             lastVisit == null -> route?.roadDistanceKm

@@ -1,7 +1,7 @@
 package io.github.thawee.goodmiles.companion
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -75,7 +75,7 @@ private fun RouteMap(plan: TripPlanModel, selected: Long?, select: (Long) -> Uni
             TextButton({ maps(pin) }) { Text("Open pin") }
             if (pins.size in 2..10) TextButton({
                 val uri = "https://www.google.com/maps/dir/" + pins.joinToString("/") { "${it.latitude},${it.longitude}" }
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }.onFailure { maps(pin) }
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri())) }.onFailure { maps(pin) }
             }) { Text("Route in Maps") }
         }
     }
@@ -83,7 +83,7 @@ private fun RouteMap(plan: TripPlanModel, selected: Long?, select: (Long) -> Uni
 
 @Composable
 internal fun PlannerItinerary(plan: TripPlanModel, update: (TripPlanModel, String?) -> Unit,
-    maps: (TripStopModel) -> Unit, rate: (TripStopModel) -> Unit, add: () -> Unit) {
+    maps: (TripStopModel) -> Unit, rate: (TripStopModel) -> Unit, importStops: (ImportRequest) -> Unit, add: () -> Unit) {
     var selected by remember { mutableStateOf(plan.nextStop?.id) }
     var editing by remember { mutableStateOf<TripStopModel?>(null) }
     var removing by remember { mutableStateOf<TripStopModel?>(null) }
@@ -94,17 +94,23 @@ internal fun PlannerItinerary(plan: TripPlanModel, update: (TripPlanModel, Strin
     val selectedStop = shown.find { it.id == selected } ?: route.nextStop ?: shown.firstOrNull()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(countLabel(shown.size, "stop"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        TextButton({ importStops(ImportRequest()) }) { Text("Import") }
         Button(add) { Text("+ Add stop") }
     }
     if (dayLabels.size > 1) PlannerChips(listOf("All days") + dayLabels, filter) { filter = it }
+    var atlas by remember { mutableStateOf(false) }
+    if (atlas) TripAtlas(shown, { atlas = false }, { selected = it.id; atlas = false })
+    if (shown.any { it.hasCoordinates }) {
+        OutlinedButton({ atlas = true }, Modifier.fillMaxWidth()) { Text("Full map · Offline maps") }
+    }
     RouteMap(route, selectedStop?.id, { selected = it }, maps)
     SectionCard("Itinerary") {
-        if (shown.isEmpty()) Text("Add a stop, import GPX or KML, or choose a saved site in Explore.")
+        if (shown.isEmpty()) Text("Add a stop, import a Google Maps link or file, or choose a saved site in Explore.")
         else {
             val missing = shown.count { !it.skipped && !it.hasCoordinates }
             if (missing > 0) Text("Add GPS to ${countLabel(missing, "stop")} for distance and automatic arrival.")
             if (shown.none { it.kind == "camp" && !it.skipped }) Text("Choose a campsite in Explore for an overnight stay.")
-            if (shown.size > 1 && filter == "All days") Text("Hold ≡ to reorder, or tap a stop to edit.", style = MaterialTheme.typography.bodySmall)
+            if (shown.size > 1 && filter == "All days") Text("Hold ≡ and drop on a stop to move it to that day.", style = MaterialTheme.typography.bodySmall)
         }
         var dragTo by remember { mutableStateOf<Long?>(null) }
         shown.forEachIndexed { index, stop ->
@@ -124,7 +130,7 @@ internal fun PlannerItinerary(plan: TripPlanModel, update: (TripPlanModel, Strin
                             onDragCancel = { dragTo = null },
                             onDragEnd = {
                                 dragTo = null
-                                if (delta != 0) update(plan.moveStop(stop.id, delta), "Moved ${stop.name}")
+                                if (delta != 0) update(plan.dropStop(stop.id, delta), "Moved ${stop.name}")
                             },
                         ) { change, amount ->
                             change.consume()
@@ -161,6 +167,7 @@ internal fun PlannerItinerary(plan: TripPlanModel, update: (TripPlanModel, Strin
                     TextButton({ update(plan.updateStopStatus(stop.id, skipped = true), "Skipped ${stop.name}"); selected = null }) { Text("Skip") }
                 }
             }
+            TextButton({ importStops(ImportRequest(saved = stop)) }) { Text("Copy to trip") }
             Row {
                 val index = plan.stops.indexOf(stop)
                 TextButton({ update(plan.moveStop(stop.id, -1), null) }, enabled = index > 0) { Text("Earlier") }
@@ -196,7 +203,7 @@ internal fun PlannerItinerary(plan: TripPlanModel, update: (TripPlanModel, Strin
                 PlannerChips(PlacesKinds, kind) { kind = it }
                 PlanField(day, "Day or date") { day = it }
                 PlanField(gps, "Latitude, longitude or Maps link") { gps = it }
-                PlanField(arrival, "Arrival or check-in") { arrival = it }
+                PlanField(arrival, "Arrival · HH:mm (phone time)") { arrival = it }
                 PlanField(fee, "Fee · ฿") { fee = it }
                 PlanField(note, "Notes") { note = it }
                 PlanField(info, "Booking, contact or access details") { info = it }

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Goodmiles Roam</string>
-    <string name="share_to_van">Send to Goodmiles Cabin</string>
+    <string name="share_to_van">Import into Goodmiles Roam</string>
 </resources>
