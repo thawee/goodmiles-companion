@@ -15,6 +15,12 @@ internal object TripAtlasGeometry {
         return AtlasPoint(wrap((longitude + 180.0) / 360.0), (1 - ln(tan(lat) + 1 / cos(lat)) / PI) / 2)
     }
     fun worldSize(view: AtlasViewport, tilePixels: Double): Double = tilePixels * 2.0.pow(view.zoom)
+    fun coordinateAt(x: Double, y: Double, view: AtlasViewport, width: Int, height: Int, tilePixels: Double): Pair<Double, Double> {
+        val world = worldSize(view, tilePixels)
+        val pointX = wrap(view.center.x + (x - width / 2.0) / world)
+        val pointY = (view.center.y + (y - height / 2.0) / world).coerceIn(0.0, 1.0)
+        return Math.toDegrees(atan(sinh(PI * (1 - 2 * pointY)))) to (pointX * 360 - 180)
+    }
     fun screen(point: AtlasPoint, view: AtlasViewport, width: Int, height: Int, tilePixels: Double): AtlasPoint {
         val world = worldSize(view, tilePixels)
         val dx = wrap(point.x - view.center.x + .5) - .5

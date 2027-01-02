@@ -67,7 +67,7 @@ internal class TripAtlasTiles(private val context: Context) {
         }
     }
 
-    fun load(tile: AtlasTile, offline: AtlasOfflineMap?): Bitmap? {
+    fun load(tile: AtlasTile, offline: AtlasOfflineMap?, allowNetwork: Boolean = true): Bitmap? {
         if (offline != null) return runCatching {
             open(archive).use { db ->
                 db.rawQuery("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=? AND length(tile_data) BETWEEN 1 AND 3145728 LIMIT 1",
@@ -82,6 +82,7 @@ internal class TripAtlasTiles(private val context: Context) {
             if (headerFile.isFile) runCatching { headerFile.inputStream().use { load(it) } }
         }
         val cached = if (file.isFile) runCatching { decode(file.readBytes()) }.getOrNull() else null
+        if (!allowNetwork) return cached
         if (cached != null && TripAtlasGeometry.cacheFresh(file.lastModified(), System.currentTimeMillis())) return cached
         val connection = URL("https://tile.openstreetmap.org/${tile.zoom}/${tile.x}/${tile.y}.png").openConnection() as HttpURLConnection
         try {

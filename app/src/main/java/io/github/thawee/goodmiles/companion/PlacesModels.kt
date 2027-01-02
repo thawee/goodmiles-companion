@@ -19,8 +19,10 @@ data class PlacesProfile(
     val rating: Int = 0,
     val publicNotes: String = "",
     val privateNotes: String = "",
+    val spot: SpotDetails = SpotDetails(),
 ) {
     fun validate() {
+        spot.validate()
         require(id.isNotBlank() && id.length <= 100)
         require(name.isNotBlank() && name.length <= 160) { "Enter a place name (up to 160 characters)." }
         require(kind in PlacesKinds) { "Choose a valid place type." }
@@ -74,7 +76,10 @@ object PlacesNotebookCodec {
         if (includePrivate) put("reservation", p.reservation)
         put("contact", p.contact); put("feeBaht", p.feeBaht); put("rating", p.rating)
         put("publicNotes", p.publicNotes)
-        if (includePrivate) put("privateNotes", p.privateNotes)
+        if (includePrivate) {
+            put("privateNotes", p.privateNotes)
+            if (p.spot != SpotDetails()) put("spot", p.spot.fields())
+        }
     }
 
     fun encode(book: PlacesNotebook): String {
@@ -115,7 +120,7 @@ object PlacesNotebookCodec {
         require(text.length <= 250_000) { "Shared text is too large (250 KB maximum)." }
         val root = SimpleJson.parseObject(text)
         require(root["format"] == "goodmiles-places" && (root["version"] as? Number)?.toDouble() == 1.0) { "Choose a Goodmiles places share file." }
-        return rows(root, "places", 100).map { profile(it).copy(id = UUID.randomUUID().toString(), privateNotes = "", reservation = "") }
+        return rows(root, "places", 100).map { profile(it - "spot").copy(id = UUID.randomUUID().toString(), privateNotes = "", reservation = "") }
             .also { require(it.isNotEmpty()) { "This share has no places." } }
     }
 
@@ -144,6 +149,7 @@ object PlacesNotebookCodec {
         (m[key] as? List<*> ?: error("Missing $key list.")).map { it as? String ?: error("Invalid $key entry.") }
     private fun number(m: Map<String, Any?>, key: String): Double? = m[key]?.let { (it as? Number)?.toDouble() ?: error("Invalid $key.") }
     private fun profile(m: Map<String, Any?>): PlacesProfile = PlacesProfile(
+        spot = SpotDetails.read(m["spot"]),
         id = required(m, "id"), name = required(m, "name"), region = text(m, "region"), kind = required(m, "kind"),
         latitude = number(m, "latitude"), longitude = number(m, "longitude"), facilities = strings(m, "facilities"),
         access = text(m, "access"), checkIn = text(m, "checkIn"), reservation = text(m, "reservation"),

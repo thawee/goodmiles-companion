@@ -83,7 +83,7 @@ private fun RouteMap(plan: TripPlanModel, selected: Long?, select: (Long) -> Uni
 
 @Composable
 internal fun PlannerItinerary(plan: TripPlanModel, update: (TripPlanModel, String?) -> Unit,
-    maps: (TripStopModel) -> Unit, rate: (TripStopModel) -> Unit, importStops: (ImportRequest) -> Unit, add: () -> Unit) {
+    maps: (TripStopModel) -> Unit, rate: (TripStopModel) -> Unit, importStops: (ImportRequest) -> Unit, places: PlacesController, add: () -> Unit) {
     var selected by remember { mutableStateOf(plan.nextStop?.id) }
     var editing by remember { mutableStateOf<TripStopModel?>(null) }
     var removing by remember { mutableStateOf<TripStopModel?>(null) }
@@ -99,7 +99,10 @@ internal fun PlannerItinerary(plan: TripPlanModel, update: (TripPlanModel, Strin
     }
     if (dayLabels.size > 1) PlannerChips(listOf("All days") + dayLabels, filter) { filter = it }
     var atlas by remember { mutableStateOf(false) }
-    if (atlas) TripAtlas(shown, { atlas = false }, { selected = it.id; atlas = false })
+    if (atlas) TripAtlas(shown, { atlas = false }, { selected = it.id; atlas = false },
+        savedPlaces = places.book.places,
+        onSelectPlace = { atlas = false; places.editor = it },
+        onSavePin = { lat, lon -> atlas = false; places.editor = newSpot(lat, lon) })
     if (shown.any { it.hasCoordinates }) {
         OutlinedButton({ atlas = true }, Modifier.fillMaxWidth()) { Text("Full map · Offline maps") }
     }

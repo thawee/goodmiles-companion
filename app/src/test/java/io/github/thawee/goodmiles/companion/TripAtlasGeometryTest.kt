@@ -5,6 +5,25 @@ import org.junit.Test
 import kotlin.math.abs
 
 class TripAtlasGeometryTest {
+    @Test fun droppedPinUsesThePannedAndZoomedCoordinate() {
+        val view = AtlasViewport(TripAtlasGeometry.project(17.0, 101.0), 7.25)
+        val point = TripAtlasGeometry.project(18.7883, 98.9853)
+        val screen = TripAtlasGeometry.screen(point, view, 1000, 800, 256.0)
+        val coordinate = TripAtlasGeometry.coordinateAt(screen.x, screen.y, view, 1000, 800, 256.0)
+        assertEquals(18.7883, coordinate.first, 1e-8)
+        assertEquals(98.9853, coordinate.second, 1e-8)
+    }
+
+    @Test fun droppedPinWrapsTheDateLineAndClampsThePoles() {
+        val view = AtlasViewport(TripAtlasGeometry.project(0.0, 179.9), 8.0)
+        val screen = TripAtlasGeometry.screen(TripAtlasGeometry.project(5.0, -179.8), view, 1000, 800, 256.0)
+        val coordinate = TripAtlasGeometry.coordinateAt(screen.x, screen.y, view, 1000, 800, 256.0)
+        assertEquals(5.0, coordinate.first, 1e-8)
+        assertEquals(-179.8, coordinate.second, 1e-8)
+        val north = TripAtlasGeometry.coordinateAt(500.0, -1e9, view, 1000, 800, 256.0)
+        assertEquals(TripAtlasGeometry.MAX_LATITUDE, north.first, 1e-8)
+    }
+
     @Test fun mercatorUsesGeographicCoordinatesAndClampsPoles() {
         val origin = TripAtlasGeometry.project(0.0, 0.0)
         assertEquals(.5, origin.x, 1e-9)

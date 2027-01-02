@@ -20,12 +20,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private class PlacesController(val store: PlacesStore, private val scope: CoroutineScope) {
+internal class PlacesController(val store: PlacesStore, private val scope: CoroutineScope) {
+    var editor by mutableStateOf<PlacesProfile?>(null)
     var book by mutableStateOf(PlacesNotebook())
     var ready by mutableStateOf(false)
     var busy by mutableStateOf(false)
@@ -39,20 +42,34 @@ private class PlacesController(val store: PlacesStore, private val scope: Corout
         busy = false
     }
 
-    fun save(next: PlacesNotebook, complete: () -> Unit = {}) {
+    fun save(next: PlacesNotebook, failed: (String) -> Unit = {}, complete: () -> Unit = {}) {
         if (!ready || busy) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (persist(next)) complete() else failed(message.orEmpty())
+        }
+    }
+
+    suspend fun persist(next: PlacesNotebook): Boolean {
+        if (!ready || busy) return false
         busy = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { store.write(next) } }
-                .onSuccess { book = next; message = "Saved on this phone."; complete() }
-                .onFailure { message = it.message ?: "Could not save. Try again." }
+        return try {
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { store.write(next) }
+                book = next
+                message = "Saved on this phone."
+            }
+            true
+        } catch (e: Exception) {
+            message = e.message ?: "Could not save. Try again."
+            false
+        } finally {
             busy = false
         }
     }
 }
 
 @Composable
-private fun rememberPlacesController(): PlacesController {
+internal fun rememberPlacesController(): PlacesController {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val controller = remember(context) { PlacesController(PlacesStore(context), scope) }
@@ -78,19 +95,31 @@ private fun PlacesCard(content: @Composable ColumnScope.() -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlacesExplore(
+internal fun PlacesExplore(
     plan: TripPlanModel,
     onUpdate: (TripPlanModel, String) -> Unit,
     sharedPlaces: String?,
     onConsumePlaces: () -> Unit,
+    controller: PlacesController,
+    sharing: SpotSharing,
 ) {
-    val controller = rememberPlacesController()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
     var facility by remember { mutableStateOf("") }
-    var editor by remember { mutableStateOf<PlacesProfile?>(null) }
+    var map by remember { mutableStateOf(false) }
+    var filters by remember { mutableStateOf(false) }
+    var tools by remember { mutableStateOf(false) }
+    var visit by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf("") }
+    var favourites by remember { mutableStateOf(false) }
+    fun resetFilters() {
+        query = ""; filter = "all"; facility = ""; visit = ""; type = ""; favourites = false
+    }
+    if (map) TripAtlas(emptyList(), { map = false }, {}, savedPlaces = controller.book.places,
+        onSelectPlace = { map = false; controller.editor = it },
+        onSavePin = { lat, lon -> map = false; controller.editor = newSpot(lat, lon) }, placesOnly = true)
     var delete by remember { mutableStateOf<PlacesProfile?>(null) }
     var importOpen by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
@@ -116,36 +145,74 @@ fun PlacesExplore(
     }
     PlacesCard {
         Text("Your places", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text("Add stops to ${plan.title} or save passenger suggestions for later.", style = MaterialTheme.typography.bodyMedium)
-        PlacesNotice(controller)
+        Text("Save a GPS pin now. Add details or plan a visit later.", style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { editor = PlacesProfile(name = "") }, enabled = controller.ready && !controller.busy) { Text("Save a place") }
-            OutlinedButton(onClick = { importOpen = true }, enabled = controller.ready && !controller.busy) { Text("Import suggestions") }
-            OutlinedButton(onClick = {
-                runCatching {
-                    placesShare(context, PlacesNotebookCodec.shareStops(plan))
-                }.onFailure { controller.message = it.message ?: "Sharing is unavailable." }
-            }, enabled = plan.stops.isNotEmpty() && plan.stops.size <= 100) { Text("Share trip stops") }
+            SaveSpotButton(controller, ::resetFilters)
+            OutlinedButton({ map = true }, enabled = controller.ready) { Text("Places map") }
+            TextButton({ controller.editor = PlacesProfile(name = "") }, enabled = controller.ready && !controller.busy) { Text("Save a place") }
         }
-        Text("Trip sharing includes names, types, GPS and fees. Sharing an individual place also includes its public details.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(query, { query = it }, label = { Text("Search name, area or facilities") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        PlacesNotice(controller)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            (listOf("all") + PlacesKinds).forEach { kind -> FilterChip(selected = filter == kind, onClick = { filter = kind }, label = { Text(placesKindLabel(kind)) }) }
+            FilterChip(favourites, { favourites = !favourites }, label = { Text("★ Favourites") })
+            FilterChip(filters, { filters = !filters }, label = { Text("Filters") })
+            TextButton({ tools = !tools }) { Text("Share & sync") }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Van access", "Electric hookup", "Fresh water", "Pets welcome").forEach { item ->
-                FilterChip(selected = facility == item, onClick = { facility = if (facility == item) "" else item }, label = { Text(item) })
+        if (tools) {
+            if (sharing.peer.isEmpty()) Text("Enable trip sync with your paired Cabin to receive saved spots.")
+            else {
+                Text("Cabin captures arrive automatically. Share GPS favourites with this Cabin? Only names and pins are sent.")
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Switch(checked = sharing.enabled, onCheckedChange = sharing::toggle)
+                    Text("  Share favourites with Cabin")
+                }
+                if (sharing.message.isNotBlank()) Text(sharing.message, style = MaterialTheme.typography.bodySmall)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { importOpen = true }, enabled = controller.ready && !controller.busy) { Text("Import suggestions") }
+                OutlinedButton(onClick = {
+                    runCatching {
+                        placesShare(context, PlacesNotebookCodec.shareStops(plan))
+                    }.onFailure { controller.message = it.message ?: "Sharing is unavailable." }
+                }, enabled = plan.stops.isNotEmpty() && plan.stops.size <= 100) { Text("Share trip stops") }
+            }
+            Text("Trip sharing includes names, types, GPS and fees. Sharing an individual place also includes its public details.", style = MaterialTheme.typography.bodySmall)
+        }
+        if (filters) {
+            PlannerChips(visitStates, visit) { visit = if (visit == it) "" else it }
+            PlannerChips(spotTypes, type) { type = if (type == it) "" else it }
+            OutlinedTextField(query, { query = it }, label = { Text("Search name, area or facilities") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                (listOf("all") + PlacesKinds).forEach { kind -> FilterChip(selected = filter == kind, onClick = { filter = kind }, label = { Text(placesKindLabel(kind)) }) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Van access", "Electric hookup", "Fresh water", "Pets welcome").forEach { item ->
+                    FilterChip(selected = facility == item, onClick = { facility = if (facility == item) "" else item }, label = { Text(item) })
+                }
             }
         }
+        val applied = listOf(visit, type, query, facility, filter.takeUnless { it == "all" }.orEmpty()).filter { it.isNotBlank() }
+        if (applied.isNotEmpty()) TextButton(::resetFilters) { Text("Clear · ${applied.joinToString(" · ")}") }
         val results = controller.book.places.filter {
-            (filter == "all" || it.kind == filter) && (facility.isEmpty() || facility in it.facilities) &&
+            (!favourites || it.spot.favourite) && (visit.isEmpty() || visit == it.spot.visit) &&
+                (type.isEmpty() || type == it.spot.type) && (filter == "all" || it.kind == filter) && (facility.isEmpty() || facility in it.facilities) &&
                 (query.isBlank() || listOf(it.name, it.region, it.publicNotes, it.facilities.joinToString()).any { value -> value.contains(query.trim(), true) })
-        }.sortedBy { it.name.lowercase() }
+        }.sortedWith(compareByDescending<PlacesProfile> { it.spot.savedAtMs }.thenBy { it.name.lowercase() })
         Text("${results.size} saved ${if (results.size == 1) "place" else "places"}", style = MaterialTheme.typography.labelLarge)
         if (results.isEmpty()) Text(if (controller.book.places.isEmpty()) "Your next favourite overnight stop starts here. Save a place with GPS, van facilities and booking details." else "No matching places. Try another filter.")
-        results.take(60).forEach { place ->
+        var shown by remember(results) { mutableIntStateOf(60) }
+        results.take(shown).forEach { place ->
             HorizontalDivider()
-            Text(place.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text((if (place.spot.favourite) "★ " else "") + place.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            with(place.spot) {
+                val tags = listOf(this.type, this.visit, if (this.type.isNotEmpty() || overnight != "Unknown") "Overnight · $overnight" else "",
+                    if (photos.isNotEmpty()) countLabel(photos.size, "photo") else "", if (voice.isNotEmpty()) "Voice note" else "").filter { it.isNotEmpty() }
+                if (tags.isNotEmpty()) Text(tags.joinToString(" · "), color = MaterialTheme.colorScheme.primary)
+                if (place.id.startsWith("cabin-") && savedAtMs > 0) {
+                    Text("From Cabin · ${spotTime(savedAtMs)}", style = MaterialTheme.typography.bodySmall)
+                }
+                if (conditions.isNotBlank()) Text(conditions)
+                if (sourceUrl.isNotEmpty() && place.latitude == null) Text(sourceUrl, maxLines = 3)
+            }
             Text(listOf(placesKindLabel(place.kind), place.region, place.feeBaht?.let { "฿${placesFee(it)} / night or stop" }.orEmpty(), if (place.rating > 0) "${"★".repeat(place.rating)} ${place.rating}/5" else "Unrated").filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             if (place.latitude != null) Text("GPS ${place.latitude}, ${place.longitude}", style = MaterialTheme.typography.bodySmall)
             if (place.summary().isNotEmpty()) Text(place.summary(), style = MaterialTheme.typography.bodyMedium)
@@ -153,22 +220,18 @@ fun PlacesExplore(
             if (place.privateNotes.isNotBlank()) Text("Private: ${place.privateNotes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(onClick = {
-                    val added = plan.addStop(name = place.name, explicitLat = place.latitude, explicitLon = place.longitude)
+                    val added = plan.addStop(name = place.name, explicitLat = place.latitude, explicitLon = place.longitude, coordsOrUrl = place.spot.sourceUrl.ifEmpty { null })
                     val newId = added.stops.last().id
                     onUpdate(added.copy(stops = added.stops.map { if (it.id == newId) it.copy(kind = place.kind, campInfo = place.summary().ifBlank { null }, arrival = place.checkIn.ifBlank { null }, feeBaht = place.feeBaht) else it }), "Added ${place.name} to trip")
                     controller.message = "${place.name} added to ${plan.title}."
                 }) { Text("Add to trip") }
-                TextButton(onClick = { editor = place }, enabled = !controller.busy) { Text("Edit") }
+                TextButton(onClick = { controller.editor = place }, enabled = !controller.busy) { Text("Edit") }
                 TextButton(onClick = { runCatching { placesShare(context, PlacesNotebookCodec.share(listOf(place))) }.onFailure { controller.message = "No sharing app is available." } }) { Text("Share") }
                 TextButton(onClick = { delete = place }, enabled = !controller.busy) { Text("Remove") }
             }
         }
-        if (results.size > 60) Text("Showing 60 places. Narrow your search to see more.", style = MaterialTheme.typography.bodySmall)
+        if (results.size > shown) TextButton({ shown += 60 }) { Text("Show more places") }
     }
-    editor?.let { initial -> PlacesEditor(initial, controller.busy, controller.message, { editor = null }) { edited ->
-        val others = controller.book.places.filterNot { it.id == edited.id }
-        controller.save(controller.book.copy(places = others + edited)) { editor = null }
-    } }
     delete?.let { place -> AlertDialog(onDismissRequest = { delete = null }, title = { Text("Remove ${place.name}?") },
         text = { Text("This removes the saved profile. Existing itinerary stops stay in your trip.") },
         confirmButton = { TextButton(onClick = { controller.save(controller.book.copy(places = controller.book.places.filterNot { it.id == place.id })) { delete = null } }, enabled = !controller.busy) { Text("Remove place") } },
@@ -204,7 +267,28 @@ fun PlacesExplore(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlacesEditor(initial: PlacesProfile, busy: Boolean, notice: String?, dismiss: () -> Unit, save: (PlacesProfile) -> Unit) {
+internal fun PlaceEditorDialog(controller: PlacesController, onSaved: () -> Unit) {
+    controller.editor?.let { initial ->
+        key(initial.id) {
+            var spot by remember { mutableStateOf(initial.spot) }
+            PlacesEditor(initial, controller, spot, { spot = it }, { controller.editor = null }) { edited ->
+                val others = controller.book.places.filterNot { it.id == edited.id }
+                controller.save(controller.book.copy(places = listOf(edited) + others)) {
+                    controller.editor = null
+                    onSaved()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlacesEditor(initial: PlacesProfile, controller: PlacesController, spot: SpotDetails, update: (SpotDetails) -> Unit,
+    dismiss: () -> Unit, save: (PlacesProfile) -> Unit) {
+    var mediaBusy by remember { mutableStateOf(false) }
+    val busy = controller.busy || mediaBusy || !controller.ready
+    val notice = controller.message
     var name by remember(initial.id) { mutableStateOf(initial.name) }
     var region by remember(initial.id) { mutableStateOf(initial.region) }
     var kind by remember(initial.id) { mutableStateOf(initial.kind) }
@@ -223,8 +307,27 @@ private fun PlacesEditor(initial: PlacesProfile, busy: Boolean, notice: String?,
     AlertDialog(onDismissRequest = { if (!busy) dismiss() }, title = { Text(if (initial.name.isBlank()) "Save a place" else "Edit place") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PlacesField(name, { name = it }, "Place name")
+            if (spot.savedAtMs > 0) Text(spotTime(spot.savedAtMs) + (spot.accuracyM?.let { " · GPS ±${it.toInt()} m" } ?: ""))
+            FilterChip(spot.favourite, { update(spot.copy(favourite = !spot.favourite)) }, label = { Text("★ Favourite") })
+            PlannerChips(visitStates, spot.visit) { update(spot.copy(visit = if (it == spot.visit) "" else it)) }
+            Text("Campervan spot", fontWeight = FontWeight.Bold)
+            PlannerChips(spotTypes, spot.type) {
+                val type = if (spot.type == it) "" else it
+                if (type.isNotEmpty()) kind = if (type == "Wild camping" || type == "Campsite") "camp" else "place"
+                update(spot.copy(type = type))
+            }
+            if (kind == "camp" || kind == "place" || spot.overnight != "Unknown" || spot.conditions.isNotEmpty()) {
+                Text("Overnight permission")
+                PlannerChips(overnightStates, spot.overnight) { update(spot.copy(overnight = it)) }
+                PlacesField(spot.conditions, { update(spot.copy(conditions = it)) }, "Safety, noise, shade & level ground", false)
+            }
+            SpotMedia(controller.store, spot, update, { mediaBusy = it }, controller.busy)
+            if (spot.sourceUrl.isNotBlank()) PlacesField(spot.sourceUrl, { update(spot.copy(sourceUrl = it)) }, "Original map link")
             PlacesField(region, { region = it }, "Area / province")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) { PlacesKinds.forEach { item -> FilterChip(kind == item, { kind = item }, label = { Text(placesKindLabel(item)) }) } }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) { PlacesKinds.forEach { item -> FilterChip(kind == item, {
+                if (kind != item) update(spot.copy(type = ""))
+                kind = item
+            }, label = { Text(placesKindLabel(item)) }) } }
             PlacesField(lat, { lat = it }, "Latitude (optional)")
             PlacesField(lon, { lon = it }, "Longitude (optional)")
             Text("Van facilities", fontWeight = FontWeight.Bold)
@@ -247,11 +350,15 @@ private fun PlacesEditor(initial: PlacesProfile, busy: Boolean, notice: String?,
     }, confirmButton = { TextButton(enabled = !busy, onClick = {
         runCatching {
             fun optionalNumber(value: String): Double? = if (value.isBlank()) null else value.trim().toDoubleOrNull() ?: error("Enter numbers for GPS and fee.")
-            initial.copy(name = name.trim(), region = region.trim(), kind = kind, latitude = optionalNumber(lat), longitude = optionalNumber(lon),
+            val latitude = optionalNumber(lat)
+            val longitude = optionalNumber(lon)
+            val details = spot.copy(savedAtMs = spot.savedAtMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                accuracyM = spot.accuracyM.takeIf { latitude == initial.latitude && longitude == initial.longitude })
+            initial.copy(spot = details, name = name.trim(), region = region.trim(), kind = kind, latitude = latitude, longitude = longitude,
                 facilities = facilities, access = access.trim(), checkIn = checkIn.trim(), reservation = reservation.trim(), contact = contact.trim(),
                 feeBaht = optionalNumber(fee), rating = rating, publicNotes = publicNotes.trim(), privateNotes = privateNotes.trim()).also { it.validate() }
         }.onSuccess(save).onFailure { error = it.message ?: "Check the place details." }
-    }) { Text(if (busy) "Saving…" else "Save place") } }, dismissButton = { TextButton(onClick = dismiss, enabled = !busy) { Text("Cancel") } })
+    }) { Text(when { mediaBusy -> "Attachment in progress…"; busy -> "Saving…"; else -> "Save place" }) } }, dismissButton = { TextButton(onClick = dismiss, enabled = !busy) { Text("Cancel") } })
 }
 
 @Composable
@@ -261,8 +368,7 @@ private fun PlacesField(value: String, onChange: (String) -> Unit, label: String
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlacesJournal(plan: TripPlanModel, onUpdate: (TripPlanModel, String) -> Unit) {
-    val controller = rememberPlacesController()
+internal fun PlacesJournal(plan: TripPlanModel, onUpdate: (TripPlanModel, String) -> Unit, controller: PlacesController) {
     var allTrips by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var editor by remember { mutableStateOf<PlacesMemory?>(null) }
@@ -345,17 +451,18 @@ private fun PlacesMemoryEditor(initial: PlacesMemory, controller: PlacesControll
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlacesPhotos(photos: List<String>, store: PlacesStore) {
+internal fun PlacesPhotos(photos: List<String>, store: PlacesStore, spot: Boolean = false) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         photos.forEach { name ->
             val bitmap by produceState<Bitmap?>(null, name) {
                 value = withContext(Dispatchers.IO) { runCatching {
                     val options = BitmapFactory.Options().apply { inSampleSize = 4 }
-                    BitmapFactory.decodeFile(store.photo(name).absolutePath, options)
+                    val file = if (spot) store.spotFile(name) else store.photo(name)
+                    BitmapFactory.decodeFile(file.absolutePath, options)
                 }.getOrNull() }
             }
             val loaded = bitmap
-            if (loaded != null) Image(loaded.asImageBitmap(), contentDescription = "Trip memory photo", modifier = Modifier.size(128.dp), contentScale = ContentScale.Crop)
+            if (loaded != null) Image(loaded.asImageBitmap(), contentDescription = if (spot) "Spot photo" else "Trip memory photo", modifier = Modifier.size(128.dp), contentScale = ContentScale.Crop)
             else Text("Photo unavailable on this phone", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(140.dp))
         }
     }

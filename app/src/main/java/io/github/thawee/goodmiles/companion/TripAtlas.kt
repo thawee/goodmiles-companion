@@ -44,7 +44,9 @@ import kotlin.math.roundToInt
 
 /** Geographic trip map. The archive is copied into app storage, so it remains available without a network. */
 @Composable
-fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripStopModel) -> Unit) {
+fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripStopModel) -> Unit,
+              savedPlaces: List<PlacesProfile> = emptyList(), onSelectPlace: ((PlacesProfile) -> Unit)? = null,
+              onSavePin: ((Double, Double) -> Unit)? = null, placesOnly: Boolean = false) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val tilePixels = with(density) { 256.dp.toPx().toDouble() }
@@ -52,31 +54,36 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
     val scope = rememberCoroutineScope()
     val pins = remember(stops) { stops.mapIndexedNotNull { index, stop -> if (stop.hasCoordinates) (index + 1) to stop else null } }
     val points = remember(pins) { pins.map { TripAtlasGeometry.project(it.second.latitude!!, it.second.longitude!!) } }
+    val places = remember(savedPlaces) { savedPlaces.filter { it.latitude?.let { lat -> lat.isFinite() && lat in -90.0..90.0 } == true && it.longitude?.let { lon -> lon.isFinite() && lon in -180.0..180.0 } == true } }
+    val placePoints = remember(places) { places.map { TripAtlasGeometry.project(it.latitude!!, it.longitude!!) } }
+    val fitPoints = remember(points, placePoints) { points + placePoints }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var viewport by remember { mutableStateOf(AtlasViewport(TripAtlasGeometry.project(13.75, 100.5), 5.0)) }
     var selection by remember { mutableStateOf(pins.firstOrNull()?.second?.id) }
+    var placeSelection by remember { mutableStateOf<String?>(null) }
+    var pendingPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var offline by remember { mutableStateOf<AtlasOfflineMap?>(null) }
-    var offlineMode by remember { mutableStateOf(false) }
+    var offlineMode by remember { mutableStateOf(placesOnly) }
     var archiveVersion by remember { mutableStateOf(0) }
     var importing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var sourceReady by remember { mutableStateOf(false) }
 
     fun fit() {
-        viewport = TripAtlasGeometry.fit(points, size.width, size.height, tilePixels, with(density) { 56.dp.toPx().toDouble() })
-        if (offlineMode) offline?.let { viewport = viewport.copy(zoom = viewport.zoom.coerceIn(it.minZoom.toDouble(), it.maxZoom.toDouble())) }
+        viewport = TripAtlasGeometry.fit(fitPoints, size.width, size.height, tilePixels, with(density) { 56.dp.toPx().toDouble() })
+        if (offlineMode) offline?.let { viewport = viewport.copy(zoom = viewport.zoom.coerceIn(if (places.isEmpty()) it.minZoom.toDouble() else 1.0, it.maxZoom.toDouble())) }
     }
     fun zoom(factor: Double, x: Double = size.width / 2.0, y: Double = size.height / 2.0, dx: Double = 0.0, dy: Double = 0.0) {
         viewport = TripAtlasGeometry.transform(viewport, size.width, size.height, tilePixels, x, y, dx, dy, factor)
-        if (offlineMode) offline?.let { viewport = viewport.copy(zoom = viewport.zoom.coerceIn(it.minZoom.toDouble(), it.maxZoom.toDouble())) }
+        if (offlineMode) offline?.let { viewport = viewport.copy(zoom = viewport.zoom.coerceIn(if (places.isEmpty()) it.minZoom.toDouble() else 1.0, it.maxZoom.toDouble())) }
     }
 
     LaunchedEffect(repository) {
         offline = withContext(Dispatchers.IO) { repository.trimCache(); repository.offlineMap() }
-        offlineMode = offline != null
+        offlineMode = placesOnly || offline != null
         sourceReady = true
     }
-    LaunchedEffect(points, size, sourceReady) { if (size != IntSize.Zero) fit() }
+    LaunchedEffect(fitPoints, size, sourceReady) { if (size != IntSize.Zero) fit() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             importing = true
@@ -108,7 +115,7 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
                 keys.filter { it !in images }.forEach { tile ->
                     launch {
                         gate.withPermit {
-                            val bitmap = withContext(Dispatchers.IO) { repository.load(tile, if (offlineMode) offline else null) }
+                            val bitmap = withContext(Dispatchers.IO) { repository.load(tile, if (offlineMode) offline else null, allowNetwork = !offlineMode) }
                             ensureActive()
                             if (bitmap != null) images = images + (tile to bitmap.asImageBitmap())
                         }
@@ -117,15 +124,16 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
             }
         } finally { loading = false }
     }
-    val selected = pins.firstOrNull { it.second.id == selection } ?: pins.firstOrNull()
+    val selectedPlace = places.firstOrNull { it.id == placeSelection }
+    val selected = if (selectedPlace != null) null else pins.firstOrNull { it.second.id == selection } ?: pins.firstOrNull()
     val colors = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Trip map", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("${pins.size} of ${stops.size} stops · north up", style = MaterialTheme.typography.labelSmall)
+                        Text(if (placesOnly) "Your places map" else "Trip map", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(if (placesOnly) "${countLabel(places.size, "GPS place")} · north up" else "${pins.size} of ${stops.size} stops · ${places.size} saved places", style = MaterialTheme.typography.labelSmall)
                     }
                     TextButton(onClick = { fit() }) { Text("Fit") }
                     TextButton(onClick = onClose) { Text("Close") }
@@ -133,11 +141,14 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(colors.surfaceVariant)
                     .onSizeChanged { size = it }) {
                     Canvas(Modifier.fillMaxSize()
-                        .semantics { contentDescription = "Geographic trip map. Drag to pan, pinch or use zoom buttons. Numbered stops are selectable." }
+                        .semantics { contentDescription = "Geographic map. Drag to pan, pinch or use zoom buttons. Select a numbered stop or saved place.${if (onSavePin != null) " Long press to save a place." else ""}" }
                         .pointerInput(points, size, tilePixels) {
                             detectTransformGestures { focus, pan, scale, _ -> zoom(scale.toDouble(), focus.x.toDouble(), focus.y.toDouble(), pan.x.toDouble(), pan.y.toDouble()) }
                         }
-                        .pointerInput(size, tilePixels) { detectTapGestures(onDoubleTap = { zoom(2.0, it.x.toDouble(), it.y.toDouble()) }) }) {
+                        .pointerInput(size, tilePixels, onSavePin) { detectTapGestures(
+                            onDoubleTap = { zoom(2.0, it.x.toDouble(), it.y.toDouble()) },
+                            onLongPress = { if (onSavePin != null) pendingPin = TripAtlasGeometry.coordinateAt(it.x.toDouble(), it.y.toDouble(), viewport, size.width, size.height, tilePixels) }
+                        ) }) {
                         placements.forEach { placement ->
                             val offset = Offset(placement.left, placement.top)
                             images[placement.tile]?.let { bitmap ->
@@ -162,12 +173,26 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
                         if (point.x.toFloat() in -radius..(size.width + radius) && point.y.toFloat() in -radius..(size.height + radius)) {
                             Box(Modifier.offset { IntOffset((point.x - radius).roundToInt(), (point.y - radius).roundToInt()) }.size(48.dp)
                                 .semantics { contentDescription = "Stop $number, ${stop.name}${if (stop.skipped) ", skipped" else if (stop.isVisited) ", visited" else ""}" }
-                                .clickable { selection = stop.id }, contentAlignment = Alignment.Center) {
+                                .clickable { selection = stop.id; placeSelection = null }, contentAlignment = Alignment.Center) {
                                 Surface(Modifier.size(if (selectedPin) 38.dp else 32.dp), shape = CircleShape,
                                     color = if (selectedPin) colors.tertiary else colors.primary,
                                     contentColor = if (selectedPin) colors.onTertiary else colors.onPrimary,
                                     shadowElevation = 3.dp) {
                                     Box(contentAlignment = Alignment.Center) { Text(number.toString(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) }
+                                }
+                            }
+                        }
+                    }
+                    places.forEachIndexed { index, place ->
+                        val point = TripAtlasGeometry.screen(placePoints[index], viewport, size.width, size.height, tilePixels)
+                        val radius = with(density) { 24.dp.toPx() }
+                        if (point.x in -radius.toDouble()..(size.width + radius).toDouble() && point.y in -radius.toDouble()..(size.height + radius).toDouble()) {
+                            Box(Modifier.offset { IntOffset((point.x - radius).roundToInt(), (point.y - radius).roundToInt()) }.size(48.dp)
+                                .semantics { contentDescription = "Saved place, ${place.name}" }
+                                .clickable { placeSelection = place.id }, contentAlignment = Alignment.Center) {
+                                Surface(Modifier.size(if (place.id == placeSelection) 36.dp else 28.dp), shape = CircleShape,
+                                    color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer, shadowElevation = 3.dp) {
+                                    Box(contentAlignment = Alignment.Center) { Text("P", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) }
                                 }
                             }
                         }
@@ -180,14 +205,23 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
                         Text(when {
                             importing -> "Importing offline map…"
                             loading -> "Loading map…"
-                            images.isEmpty() && offlineMode -> "No offline tiles here · pan, zoom or switch Online"
-                            images.isEmpty() -> "Basemap unavailable · trip coordinates remain visible"
-                            offlineMode -> offline?.name ?: "Offline map"
+                            images.isEmpty() && offlineMode -> "No offline tiles here · tap Online to load a map"
+                            images.isEmpty() -> "Basemap unavailable · coordinates remain visible"
+                            offlineMode -> offline?.name ?: "Offline · cached tiles"
                             else -> "Online map · straight lines between stops"
                         }, Modifier.padding(8.dp), style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    selectedPlace?.let { place ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(place.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                                Text("Saved ${place.kind} · ${"%.5f".format(java.util.Locale.US, place.latitude)}, ${"%.5f".format(java.util.Locale.US, place.longitude)}", style = MaterialTheme.typography.labelSmall)
+                            }
+                            onSelectPlace?.let { select -> TextButton({ select(place) }) { Text("View place") } }
+                        }
+                    }
                     selected?.let { (number, stop) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -196,17 +230,19 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
                             }
                             TextButton(onClick = { onSelect(stop) }) { Text("View stop") }
                         }
-                    } ?: Text("Add coordinates to a stop to place it on the map.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (selected == null && selectedPlace == null) Text("${if (places.isEmpty()) "No saved GPS places yet." else "Tap a P marker to view a saved place."}${if (onSavePin != null) " Long press the map to save a pin." else ""}", style = MaterialTheme.typography.bodySmall)
+                    else if (onSavePin != null) Text("Long press the map to save a pin to Your places.", style = MaterialTheme.typography.labelSmall)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { offlineMode = false }, enabled = offlineMode && !importing) { Text("Online") }
-                        TextButton(onClick = { offlineMode = true; fit() }, enabled = offline != null && !offlineMode && !importing) { Text("Offline") }
+                        TextButton(onClick = { offlineMode = true; fit() }, enabled = !offlineMode && !importing) { Text("Offline") }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !importing) { Text("Import MBTiles") }
                     }
                     message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    Text("Offline: import a raster MBTiles file from a provider that allows offline use.", style = MaterialTheme.typography.labelSmall)
+                    Text("Saved pins work offline. Basemap coverage needs cached tiles or an imported raster MBTiles file. Online sends visible map tile requests to OpenStreetMap.", style = MaterialTheme.typography.labelSmall)
                     if (offlineMode) {
-                        Text(offline?.attribution.orEmpty(), style = MaterialTheme.typography.labelSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(offline?.attribution ?: "© OpenStreetMap contributors · cached tiles may be incomplete", style = MaterialTheme.typography.labelSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     } else {
                         Text("© OpenStreetMap contributors", style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "https://www.openstreetmap.org/copyright".toUri())) } }.padding(vertical = 6.dp))
@@ -214,5 +250,11 @@ fun TripAtlas(stops: List<TripStopModel>, onClose: () -> Unit, onSelect: (TripSt
                 }
             }
         }
+    }
+    pendingPin?.let { (lat, lon) ->
+        AlertDialog(onDismissRequest = { pendingPin = null }, title = { Text("Save map pin") }, text = {
+            Text("${"%.6f".format(java.util.Locale.US, lat)}, ${"%.6f".format(java.util.Locale.US, lon)}\nReview the name and campervan details in Your places before saving. Map imagery may be incomplete or outdated.")
+        }, confirmButton = { TextButton({ pendingPin = null; onSavePin?.invoke(lat, lon) }) { Text("Review place") } },
+            dismissButton = { TextButton({ pendingPin = null }) { Text("Cancel") } })
     }
 }

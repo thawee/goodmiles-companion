@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, close: () -> Unit, done: (String) -> Unit) {
+internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, places: PlacesController, close: () -> Unit, onSavedPlaces: (Int) -> Unit, done: (String) -> Unit) {
     val context = LocalContext.current
     val prefs = PhoneBackupStore(context).phone
     val scope = rememberCoroutineScope()
@@ -40,8 +40,18 @@ internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, c
         else -> null
     }
     val plan = remember(target) { target?.plan() }
-    val duplicates = remember(plan, items) { duplicateStops(plan?.stops.orEmpty(), items) }
-    fun included(i: Int) = overrides[i] ?: (i !in duplicates)
+    val savePlaces = destination == "Your places"
+    val saved = if (savePlaces) places.book.places else emptyList()
+    val checked = key(plan, items, savePlaces, saved) {
+        val matches by produceState<Set<Int>?>(null) {
+            value = withContext(Dispatchers.Default) {
+                duplicateStops(if (savePlaces) saved.map { it.toPin() } else plan?.stops.orEmpty(), items)
+            }
+        }
+        matches
+    }
+    val duplicates = checked.orEmpty()
+    fun included(i: Int) = checked != null && (overrides[i] ?: (i !in duplicates))
     val selected = items.filterIndexed { i, _ -> included(i) }
     var attempted by remember { mutableStateOf(false) }
     val short = items.any { !it.hasCoordinates && TripImports.isShort(it.url) }
@@ -93,7 +103,7 @@ internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, c
                         AutomaticResolution()
                     } else {
                         item {
-                            PlannerChips(listOf("Existing", "New trip", "Later"), destination) { destination = it; overrides = emptyMap() }
+                            PlannerChips(listOf("Existing", "New trip", "Later", "Your places"), destination) { destination = it; overrides = emptyMap() }
                             when (destination) {
                                 "Existing" -> Box {
                                     OutlinedButton({ expanded = true }) { Text("${plan?.title ?: "Select trip"} · ${target?.state.orEmpty()} ▾") }
@@ -105,6 +115,10 @@ internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, c
                                         }
                                     }
                                 }
+                                "Your places" -> {
+                                    Text("Save privately in Explore. You can add these places to a trip later.")
+                                    if (!places.ready || places.busy) Text(places.message ?: "Opening notebook…")
+                                }
                                 "New trip" -> PlanField(title, "New draft name") { title = it }
                                 else -> Text("Keep in a Saved for later draft on this phone.")
                             }
@@ -115,13 +129,13 @@ internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, c
                                 if (attempted && !busy) Text("Some links still lack GPS. Save them as links or try again.")
                                 OutlinedButton({ load(true) { items } }, enabled = !busy) { Text("Resolve with Google") }
                             }
-                            Text("${selected.size} of ${items.size} selected · ${countLabel(duplicates.size, "possible duplicate")}", style = MaterialTheme.typography.titleSmall)
-                            if (items.any { it.note != null || it.campInfo != null }) Text("Notes and campsite details will also be copied. Review before adding to a synced trip.")
+                            Text(if (checked == null) "Checking for duplicates…" else "${selected.size} of ${items.size} selected · ${countLabel(duplicates.size, "possible duplicate")}", style = MaterialTheme.typography.titleSmall)
+                            if (!savePlaces && items.any { it.note != null || it.campInfo != null }) Text("Notes and campsite details will also be copied. Review before adding to a synced trip.")
                             TextButton({ items = emptyList(); error = null }, enabled = !busy) { Text("Change source") }
                         }
                         itemsIndexed(items) { i, place ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(included(i), { overrides = overrides + (i to it) }, enabled = !busy)
+                                Checkbox(included(i), { overrides = overrides + (i to it) }, enabled = !busy && checked != null)
                                 Column(Modifier.weight(1f)) {
                                     Text("${i + 1}. ${place.name}", style = MaterialTheme.typography.titleMedium)
                                     if (i in duplicates) Text("Possible duplicate", color = MaterialTheme.colorScheme.tertiary)
@@ -138,6 +152,15 @@ internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, c
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(close) { Text("Cancel") }
                     Button({
+                        if (savePlaces) {
+                            val now = System.currentTimeMillis()
+                            runCatching { selected.map { it.asSavedPlace(now) } }
+                                .onSuccess { pins ->
+                                    places.save(places.book.copy(places = pins + places.book.places),
+                                        failed = { error = it }) { onSavedPlaces(pins.size) }
+                                }.onFailure { error = it.message ?: "Check the selected places." }
+                            return@Button
+                        }
                         val row = target ?: newTrip(if (destination == "Later") "Saved for later" else title.trim())
                         val updated = row.edit(row.plan().insertStops(selected))
                         if (updated.json.toByteArray().size > 512 * 1024) {
@@ -151,10 +174,11 @@ internal fun TripImportDialog(request: ImportRequest, library: PlannerLibrary, c
                         if (destination == "Later") prefs.edit { putString("later_id", row.id) }
                         done("Added ${countLabel(selected.size, "stop")} to ${updated.plan().title}")
                     }, enabled = !busy && selected.isNotEmpty() && when (destination) {
+                        "Your places" -> places.ready && !places.busy
                         "Existing" -> target != null
                         "New trip" -> title.isNotBlank()
                         else -> true
-                    }) { Text("Add ${countLabel(selected.size, "stop")}") }
+                    }) { Text(if (savePlaces) "Save ${countLabel(selected.size, "place")}" else "Add ${countLabel(selected.size, "stop")}") }
                 }
             }
         }

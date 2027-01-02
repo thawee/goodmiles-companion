@@ -43,7 +43,7 @@ internal class DriveSession {
 }
 
 @Composable
-internal fun DrivePlanner(plan: TripPlanModel, diesel: RouteDieselEstimate?, session: DriveSession, update: (TripPlanModel, String?) -> Unit) {
+internal fun DrivePlanner(plan: TripPlanModel, diesel: RouteDieselEstimate?, session: DriveSession, savedPlaces: List<PlacesProfile> = emptyList(), update: (TripPlanModel, String?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val stops = plan.stops.filterNot { it.skipped }
@@ -128,6 +128,29 @@ internal fun DrivePlanner(plan: TripPlanModel, diesel: RouteDieselEstimate?, ses
         }, confirmButton = { TextButton({ update(plan.schedule(stop.id, day.trim().ifBlank { null }), null); moving = null }) { Text("Move") } },
             dismissButton = { TextButton({ moving = null }) { Text("Cancel") } })
     }
+    SectionCard("Your places along the route") {
+        val nearby by produceState<List<SavedRoutePlace>?>(null, savedPlaces, stops, legs) {
+            value = null
+            value = withContext(Dispatchers.Default) { savedPlacesAlongRoute(savedPlaces, stops, legs) }
+        }
+        val matches = nearby.orEmpty()
+        var shown by remember(matches) { mutableIntStateOf(30) }
+        Text("Saved GPS places within 10 km of ${if (roads == null) "straight lines between stops" else "the loaded car route"}. Works offline; distances are not driving detours.", style = MaterialTheme.typography.bodySmall)
+        if (nearby == null) Text("Checking saved places…")
+        else if (matches.isEmpty()) Text(if (legs.isEmpty()) "Add at least two stops with GPS to find places along the route." else "No saved GPS places within 10 km. Save places in Your places first.")
+        else Text("${matches.size} saved places near this route")
+        matches.take(shown).forEach { match ->
+            val destination = stops.firstOrNull { it.id == match.beforeStopId } ?: return@forEach
+            Text(match.place.name, style = MaterialTheme.typography.titleSmall)
+            Text("${match.place.kind} · ${"%.1f".format(java.util.Locale.US, match.distanceKm)} km from route · before ${destination.name}", style = MaterialTheme.typography.bodySmall)
+            TextButton({
+                match.place.asFeature()?.let { feature ->
+                    update(plan.insertStops(listOf(feature.stop(destination.dayLabel)), plan.stops.indexOf(destination)), "Added ${match.place.name} before ${destination.name}. Check access and the driving detour.")
+                }
+            }, enabled = !match.alreadyInTrip) { Text(if (match.alreadyInTrip) "Already in trip" else "Add to trip") }
+        }
+        if (matches.size > shown) TextButton({ shown += 30 }) { Text("Show more saved places") }
+    }
     if (legs.isNotEmpty()) {
         val to = stops.firstOrNull { it.id == selected } ?: stops.first { it.id in legs }
         val choices = stops.mapIndexedNotNull { index, stop -> if (stop.id in legs) "${index + 1} · ${stop.name}" to stop else null }
@@ -142,7 +165,7 @@ internal fun DrivePlanner(plan: TripPlanModel, diesel: RouteDieselEstimate?, ses
             val center = remember(leg, fraction) { leg.along(fraction.toDouble()) }
             Text("${(leg.km * fraction).roundToInt()} km along ${if (roads == null) "a straight-line approximation" else "the car route"}")
             PlannerChips(listOf("Camp", "Fuel", "Food", "Attractions", "Limits"), category) { category = it }
-            NearbyPlaces(center, category, session) { feature ->
+            NearbyPlaces(center, category, session, savedPlaces) { feature ->
                 update(plan.insertStops(listOf(feature.stop(to.dayLabel)), plan.stops.indexOf(to)), "Added before ${to.name}. Review day assignments.")
             }
         }
@@ -161,7 +184,7 @@ internal fun DrivePlanner(plan: TripPlanModel, diesel: RouteDieselEstimate?, ses
 }
 
 @Composable
-private fun NearbyPlaces(center: RoutePoint, category: String, session: DriveSession, add: (RouteFeature) -> Unit) {
+private fun NearbyPlaces(center: RoutePoint, category: String, session: DriveSession, savedPlaces: List<PlacesProfile>, add: (RouteFeature) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var endpoint by rememberDriveSetting("overpass_endpoint")
@@ -174,9 +197,7 @@ private fun NearbyPlaces(center: RoutePoint, category: String, session: DriveSes
     var remote by remember(query, endpoint) { mutableStateOf<List<RouteFeature>>(emptyList()) }
     var message by remember(query, endpoint) { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
-    val saved by produceState(emptyList<RouteFeature>(), context) {
-        value = withContext(Dispatchers.IO) { runCatching { PlacesStore(context).read().places.mapNotNull { it.asFeature() } }.getOrDefault(emptyList()) }
-    }
+    val saved = remember(savedPlaces) { savedPlaces.mapNotNull { it.asFeature() } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             loading = true

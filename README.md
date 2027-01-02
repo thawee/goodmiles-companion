@@ -45,11 +45,23 @@ The JSON file is **unencrypted** and can contain locations and Bluetooth address
 | **My Van** | Log fuel, service and expenses, sync records with Goodmiles and look up diesel fault codes offline. |
 | **Journal** | Record visits, ratings, notes and photos. Review the trip summary and share selected places. Back up photos separately. Phone records include journal text but omit photo files. |
 
+### Save a campervan spot
+
+- **Parked there now?** In **Explore → Save this spot**, allow precise location. Roam saves a fresh GPS fix with its time and accuracy. If a spot is already nearby, Roam opens it for review.
+- **Saw it on a map?** Long-press **Explore → Places map**, choose **Review place**, then **Save place**. Saved pins work offline. Import a raster MBTiles map before travelling or choose **Online** for map coverage.
+- **Found it in Google Maps?** Share to **Goodmiles Roam** and choose **Your places**. Check the pin and any possible duplicates before saving. You can plan a trip later.
+- **Add details later.** Tap **Edit** to record the type of stop, visit status, overnight permission, ground, shade and noise. Star favourites, add up to six photos and record a voice note of up to one minute. Spot attachments stay on this phone and are excluded from phone backups.
+- **Plan a detour.** In **Trips → Days → Your places along the route**, find saved places within 10 km of the route and add one before the next stop. Roam uses straight lines between stops until you calculate a road route. Check actual access and overnight permission separately.
+
+A passenger can tap **Save spot** in Cabin even when the phone is disconnected. Pair through **Camp → Phone remote** and enable **Send to Cabin** in Roam’s **Trips** tab to trust that Cabin for trip sync. Open Roam while connected. Cabin retains each capture until Roam confirms it has saved the spot.
+
+Sharing favourites is off by default. Under **Explore → Share & sync**, enable **Share favourites with Cabin** to send up to 500 GPS favourites. Cabin caches their IDs, names and coordinates under **Navigation → Saved places**. Notes, photos and recordings stay private. Turn sharing off and reconnect with Roam open to clear the shared list from Cabin.
+
 ### Bring in a Google Maps trip
 
 1. Share a place or directions from Google Maps to **Goodmiles Roam**. You can also paste links or coordinates in **Trips → Route → Import**. Choose **Open exported file** for Google lists in CSV or GeoJSON, My Maps in KML or KMZ, or GPX. Use files up to 4 MiB expanded and previews of up to 500 stops.
 2. Review the stop order, names and GPS pins. **Resolve with Google** sends supported short links to Google. Automatic expansion is optional and can be turned off in Import. If Google omits a waypoint or coordinates, check the original route and add the missing details. A saved link without GPS cannot be plotted.
-3. Choose **Existing**, **New trip** or **Later**. Possible duplicates start unchecked. Review notes before adding to a synced trip. **Later** saves a local draft. Select a saved stop and tap **Copy to trip** to bring it into another itinerary.
+3. Choose **Existing**, **New trip**, **Later** or **Your places**. Possible duplicates start unchecked. Review notes before adding to a synced trip. **Later** saves a local draft. Select a saved stop and tap **Copy to trip** to bring it into another itinerary.
 
 ### Plan the drive
 

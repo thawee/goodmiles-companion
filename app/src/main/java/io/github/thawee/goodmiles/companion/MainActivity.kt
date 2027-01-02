@@ -261,6 +261,9 @@ private fun CompanionApp(
     var syncingQueue by remember { mutableStateOf(false) }
     val library = remember(context) { PlannerLibrary.get(context) }
     LaunchedEffect(library) { library.load(store) }
+    val places = rememberPlacesController()
+    val spotSharing = rememberSpotSharing(places, urlInput, connected, library.trusted)
+    PlaceEditorDialog(places) { toast("Saved in Your places") }
     if (library.rows.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center) {
             if (library.problem) {
@@ -536,7 +539,11 @@ private fun CompanionApp(
     (sharedItem ?: manualImport)?.let { request ->
         key(request) {
             fun dismiss() { manualImport = null; onConsumeShare() }
-            TripImportDialog(request, library, ::dismiss) { result ->
+            TripImportDialog(request, library, places, ::dismiss, onSavedPlaces = { count ->
+                dismiss()
+                tab = Tab.EXPLORE
+                toast("Saved ${countLabel(count, "place")} on this phone.")
+            }) { result ->
                 dismiss()
                 completedImports++
                 tab = Tab.TRIP
@@ -956,11 +963,11 @@ private fun CompanionApp(
                             )
                         },
                     )
-                Tab.EXPLORE -> PlacesExplore(tripPlan, ::updateTripPlan, sharedPlaces, onConsumePlaces)
+                Tab.EXPLORE -> PlacesExplore(tripPlan, ::updateTripPlan, sharedPlaces, onConsumePlaces, places, spotSharing)
                 Tab.JOURNAL -> {
                     TripPicker(library)
                     TripSummary(library.current, tripPlan, vanLogbook)
-                    PlacesJournal(tripPlan, ::updateTripPlan)
+                    PlacesJournal(tripPlan, ::updateTripPlan, places)
                     CampsiteDiaryCard(
                         entries = campsiteDiary,
                         onAddBlank = {
@@ -993,6 +1000,7 @@ private fun CompanionApp(
                             urlInput = urlInput,
                             tripPlan = tripPlan,
                             driveSession = driveSession,
+                            places = places,
                             diesel = diesel,
                             budgetSection = { TripBudget(library, tripPlan, vanLogbook, diesel) },
                             onUpdateTripPlan = { next, msg -> updateTripPlan(next, feedback = msg) },
@@ -1794,6 +1802,7 @@ private fun TripSyncTab(
     urlInput: String,
     tripPlan: TripPlanModel,
     driveSession: DriveSession,
+    places: PlacesController,
     diesel: RouteDieselEstimate?,
     budgetSection: @Composable () -> Unit,
     onUpdateTripPlan: (TripPlanModel, String?) -> Unit,
@@ -1851,10 +1860,10 @@ private fun TripSyncTab(
     PlannerChips(listOf("Route", "Days", "Add", "Budget", "Weather", "Packing", "Transfer"), panel) { panel = it }
     when (panel) {
         "Route" -> {
-            PlannerItinerary(tripPlan, onUpdateTripPlan, ::openStopInMaps, onRateVisitedStop, onImport) { panel = "Add" }
+            PlannerItinerary(tripPlan, onUpdateTripPlan, ::openStopInMaps, onRateVisitedStop, onImport, places) { panel = "Add" }
             return
         }
-        "Days" -> { DrivePlanner(tripPlan, diesel, driveSession, onUpdateTripPlan); return }
+        "Days" -> { DrivePlanner(tripPlan, diesel, driveSession, places.book.places, onUpdateTripPlan); return }
         "Budget" -> { budgetSection(); return }
         "Weather" -> { forecastSection(); return }
         "Packing" -> { notebookSection(); return }
